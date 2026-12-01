@@ -1,0 +1,109 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      IMAGE_REPO: ghcr.io/${{ github.repository }}
+      VITE_HOST_ORIGIN: ${{ vars.HOST_ORIGIN }}
+      VITE_PLAYER_ORIGIN: ${{ vars.PLAYER_ORIGIN }}
+      VITE_SERVER_URL: ${{ vars.SERVER_URL }}
+      HOST_ORIGIN_VAR: ${{ vars.HOST_ORIGIN }}
+      PLAYER_ORIGIN_VAR: ${{ vars.PLAYER_ORIGIN }}
+      SERVER_URL_VAR: ${{ vars.SERVER_URL }}
+      ALLOWED_ORIGINS_VAR: "${{ vars.HOST_ORIGIN }},${{ vars.PLAYER_ORIGIN }}"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build & push image
+        run: |
+          docker build \
+            --build-arg VITE_HOST_ORIGIN="$VITE_HOST_ORIGIN" \
+            --build-arg VITE_PLAYER_ORIGIN="$VITE_PLAYER_ORIGIN" \
+            --build-arg VITE_SERVER_URL="$VITE_SERVER_URL" \
+            -t "$IMAGE_REPO:$GITHUB_SHA" .
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE_REPO:$GITHUB_SHA"
+          docker tag "$IMAGE_REPO:$GITHUB_SHA" "$IMAGE_REPO:latest"
+          docker push "$IMAGE_REPO:latest"
+
+      - name: Prepare SSH
+        run: |
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > "$HOME/.ssh/deploy_known_hosts"
+          chmod 600 "$HOME/.ssh/deploy_known_hosts"
+
+      - name: Sync deploy files
+        run: |
+          ssh -i "$HOME/.ssh/deploy_key" -o UserKnownHostsFile="$HOME/.ssh/deploy_known_hosts" -o StrictHostKeyChecking=yes \
+            "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" "mkdir -p /srv/singularity/deploy"
+          rsync -az --delete \
+            -e "ssh -i $HOME/.ssh/deploy_key -o UserKnownHostsFile=$HOME/.ssh/deploy_known_hosts -o StrictHostKeyChecking=yes" \
+            deploy/ "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/srv/singularity/deploy/"
+
+      - name: Remote deploy
+        id: remote_deploy
+        run: |
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -o UserKnownHostsFile="$HOME/.ssh/deploy_known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+            "env IMAGE_REPO='$IMAGE_REPO' \
+                 NEW='$GITHUB_SHA' \
+                 PLAYER_ORIGIN_VAR='$PLAYER_ORIGIN_VAR' \
+                 ALLOWED_ORIGINS_VAR='$ALLOWED_ORIGINS_VAR' \
+                 HOST_ORIGIN_VAR='$HOST_ORIGIN_VAR' \
+                 SERVER_URL_VAR='$SERVER_URL_VAR' \
+                 bash /srv/singularity/deploy/deploy.sh"
+
+      - name: Public smoke
+        id: public_smoke
+        run: |
+          retry() {
+            n=$1; s=$2; shift 2
+            i=0
+            until "$@"; do
+              i=$((i + 1))
+              if [ "$i" -ge "$n" ]; then return 1; fi
+              sleep "$s"
+            done
+          }
+          # 首次部署时 Caddy 证书可能晚于容器就绪；整条链路重试。
+          retry 12 5 node deploy/smoke.mjs "$SERVER_URL_VAR" --origin "$HOST_ORIGIN_VAR"
+          retry 12 5 curl -fsS --connect-timeout 5 --max-time 15 -o /dev/null "$HOST_ORIGIN_VAR/"
+          retry 12 5 curl -fsS --connect-timeout 5 --max-time 15 -o /dev/null "$PLAYER_ORIGIN_VAR/"
+
+      - name: Rollback on public smoke failure
+        if: failure() && steps.remote_deploy.outcome == 'success' && steps.public_smoke.outcome == 'failure'
+        run: |
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -o UserKnownHostsFile="$HOME/.ssh/deploy_known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+            "env IMAGE_REPO='$IMAGE_REPO' \
+                 PLAYER_ORIGIN_VAR='$PLAYER_ORIGIN_VAR' \
+                 ALLOWED_ORIGINS_VAR='$ALLOWED_ORIGINS_VAR' \
+                 HOST_ORIGIN_VAR='$HOST_ORIGIN_VAR' \
+                 SERVER_URL_VAR='$SERVER_URL_VAR' \
+                 bash /srv/singularity/deploy/deploy.sh --rollback"
