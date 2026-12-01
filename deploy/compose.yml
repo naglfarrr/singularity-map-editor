@@ -1,0 +1,53 @@
+services:
+  web:
+    image: ${IMAGE_REPO}:${IMAGE_TAG}
+    command: ["nginx", "-g", "daemon off;"]
+    restart: unless-stopped
+    labels:
+      org.opencontainers.image.revision: "${IMAGE_TAG}"
+    ports:
+      - "127.0.0.1:18081:8081"
+      - "127.0.0.1:18082:8082"
+    mem_limit: 96m
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "Promise.all([fetch('http://127.0.0.1:8081/'),fetch('http://127.0.0.1:8082/')]).then(rs=>process.exit(rs.every(r=>r.ok)?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  relay:
+    image: ${IMAGE_REPO}:${IMAGE_TAG}
+    command: ["node", "/app/dist-server/start.cjs"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    labels:
+      org.opencontainers.image.revision: "${IMAGE_TAG}"
+    ports:
+      - "127.0.0.1:18787:18787"
+    environment:
+      PORT: "18787"
+      HOST: "0.0.0.0"
+      NODE_ENV: "production"
+      NODE_OPTIONS: "--max-old-space-size=384"
+      PLAYER_ORIGIN: "${PLAYER_ORIGIN}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS}"
+      MAX_CONNECTIONS: "200"
+      MAX_ROOMS: "200"
+      MAX_MESSAGE_BYTES: "8388608"
+    mem_limit: 512m
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:18787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s

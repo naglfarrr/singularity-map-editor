@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  push:
+    branches: [feat/peripheral-systems]
+  pull_request:
+    branches: [feat/peripheral-systems]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # PR 只验证能编译；真实地址在 deploy workflow 注入。
+      VITE_HOST_ORIGIN: https://app.invalid
+      VITE_PLAYER_ORIGIN: https://play.invalid
+      VITE_SERVER_URL: wss://relay.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run check:secrets
+      - run: npm test
+      - run: npm run build:split
+      - run: npm run build:server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist-host
+            dist-player
+            dist-server
+          if-no-files-found: error

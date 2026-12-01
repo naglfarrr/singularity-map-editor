@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-host/
 dist-player/
+dist-server/
 release-build/
 release/
 .DS_Store

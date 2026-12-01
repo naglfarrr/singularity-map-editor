@@ -1,0 +1,16 @@
+# 追加到系统 Caddyfile。先备份，caddy validate 通过后 systemctl reload caddy。
+# 三个子域分别对应主持端、玩家端、转发服务器；Caddy 自动签发证书并处理 WebSocket。
+
+app.game.singularity7.fun {
+    encode gzip zstd
+    reverse_proxy 127.0.0.1:18081
+}
+
+play.game.singularity7.fun {
+    encode gzip zstd
+    reverse_proxy 127.0.0.1:18082
+}
+
+relay.game.singularity7.fun {
+    reverse_proxy 127.0.0.1:18787
+}
