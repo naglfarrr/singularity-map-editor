@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
-FROM node:22-bookworm-slim AS deps
+FROM node:24-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-FROM node:22-bookworm-slim AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -19,7 +19,7 @@ RUN test -n "$VITE_HOST_ORIGIN" && test -n "$VITE_PLAYER_ORIGIN" \
  && case "$VITE_SERVER_URL" in wss://*) ;; *) echo "VITE_SERVER_URL must be wss://" >&2; exit 1 ;; esac
 RUN npm run build:split && npm run build:server
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 
