@@ -5,6 +5,7 @@
 ## 0. 前置条件
 
 - aliyun 主机已装 Docker + Compose，部署用户在 `docker` 组；系统 Caddy 正常。
+- CI 与镜像统一使用 Node 24（当前 LTS；README 要求 22+）。
 - 服务器有 `curl`、`rsync`；`jq` 或 `python3` 可选（state.json 解析优先用它们）。
 - 公网带宽够用（媒体多时优先确认，避免出口成为瓶颈）。
 - `singularity7.fun` 的 ICP 备案已覆盖子域（大陆服务器对外 80/443 通常需要）。
