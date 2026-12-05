@@ -2,9 +2,10 @@ name: ci
 
 on:
   push:
-    branches: [feat/peripheral-systems]
+    branches: [main]
   pull_request:
-    branches: [feat/peripheral-systems]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

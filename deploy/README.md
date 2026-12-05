@@ -75,7 +75,7 @@ DEPLOY_USER          部署用户（docker 组）
 
 ## 4. 构建与发布
 
-- CI（`.github/workflows/ci.yml`）：PR/push 到 `feat/peripheral-systems` 时跑 `npm ci → tsc → check:secrets → npm test → build:split → build:server`，不接触 secret。
+- CI（`.github/workflows/ci.yml`）：PR/push 到 `main` 时跑 `npm ci → tsc → check:secrets → npm test → build:split → build:server`，不接触 secret；也可在 Actions 页手动触发。
 - Deploy（`.github/workflows/deploy.yml`）：手动触发或打 `v*` tag；构建并推 GHCR → rsync `deploy/` → 远端 `deploy.sh` → runner 侧公网冒烟 → 失败自动回滚。
 
 构建期变量（Docker build-arg）：
