@@ -26,6 +26,7 @@ import { download, normalizeCategory, uid } from '../core/util';
 import { contentKey, delBlob, getRaw, listStored, mediaChanged, putBlobs, remoteUrlOf, storageKey } from './media';
 import { appendToGlobal, getPrefabCatalog, replaceGlobalCatalog, replaceGlobalLook } from './prefabLib';
 import { buildLibraryZip, readLibraryZip } from './prefabFile';
+import { prefabUsedMediaIds } from './prefabMedia';
 import { checkRoomObjects, checkWorld, repairDoorOpenStates, repairWorld } from '../core/schema.js';
 import { allSlots, dropSlot, loadSlot, saveSlot } from '../core/persist';
 import { isOnlineTransport, send } from './sync';
@@ -2460,8 +2461,7 @@ function prefabSnapshot(media: readonly MediaMeta[], map: GameMap, obj: MapObjec
   if (obj.pushable) prefab.pushable = true;
   if (obj.heavy) prefab.heavy = true;
   if (obj.notes) prefab.notes = obj.notes;
-  const used = [prefab.texture?.mediaId, prefab.texture?.frontMediaId, prefab.shadow?.mediaId]
-    .filter((id): id is string => !!id)
+  const used = prefabUsedMediaIds(prefab)
     .map((id) => media.find((m) => m.id === id))
     .filter((m): m is MediaMeta => !!m);
   return { prefab, media: used };
@@ -2500,8 +2500,7 @@ export function copyPrefabToGlobal(prefabId: string): boolean {
   const world = getWorld();
   const p = world.prefabs?.find((x) => x.id === prefabId);
   if (!p) return false;
-  const used = [p.texture?.mediaId, p.texture?.frontMediaId, p.shadow?.mediaId]
-    .filter((id): id is string => !!id)
+  const used = prefabUsedMediaIds(p, { includeThumb: true })
     .map((id) => world.media.find((m) => m.id === id))
     .filter((m): m is MediaMeta => !!m);
   appendToGlobal([{ ...structuredClone(p), id: uid() }], used);
@@ -2530,8 +2529,7 @@ export function copyGlobalPrefabToProject(globalId: string): string | null {
   const src = cat.prefabs.find((p) => p.id === globalId);
   if (!src) return null;
   const clone: ObjectPrefab = { ...structuredClone(src), id: uid() };
-  const used = [clone.texture?.mediaId, clone.texture?.frontMediaId, clone.shadow?.mediaId]
-    .filter((id): id is string => !!id)
+  const used = prefabUsedMediaIds(clone, { includeThumb: true })
     .map((id) => cat.media.find((m) => m.id === id))
     .filter((m): m is MediaMeta => !!m);
   update((d) => {
@@ -2591,6 +2589,7 @@ function targetMediaId(existing: MediaMeta | undefined, incoming: MediaMeta, use
 function remapPrefabMedia(p: ObjectPrefab, ids: Map<string, string>): ObjectPrefab {
   const clone = structuredClone(p);
   const remap = (id: string | undefined) => (id && ids.has(id) ? ids.get(id)! : id);
+  if (clone.thumbMediaId) clone.thumbMediaId = remap(clone.thumbMediaId)!;
   if (clone.texture) {
     if (clone.texture.mediaId) clone.texture.mediaId = remap(clone.texture.mediaId)!;
     if (clone.texture.frontMediaId) clone.texture.frontMediaId = remap(clone.texture.frontMediaId)!;
@@ -2740,8 +2739,7 @@ export function stampGlobalPrefab(mapId: string, globalId: string, x: number, y:
   const cat = getPrefabCatalog();
   const pf = cat.prefabs.find((p) => p.id === globalId);
   if (!pf) return null;
-  const used = [pf.texture?.mediaId, pf.texture?.frontMediaId, pf.shadow?.mediaId]
-    .filter((id): id is string => !!id)
+  const used = prefabUsedMediaIds(pf, { includeThumb: true })
     .map((id) => cat.media.find((m) => m.id === id))
     .filter((m): m is MediaMeta => !!m);
   return stampPrefabLike(mapId, pf, x, y, used);

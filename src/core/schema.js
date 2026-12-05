@@ -461,6 +461,7 @@ export function checkWorld(w, migrated = false) {
     if (!safeId(v.mediaId)) fail(`${where}.mediaId`, `不合法：${JSON.stringify(v.mediaId)}`);
     if (v.fit !== undefined) oneOf(v.fit, ['fill', 'contain'], `${where}.fit`);
     if (v.opacity !== undefined) num(v.opacity, `${where}.opacity`, 0, 1);
+    if (v.topMissing !== undefined) bool(v.topMissing, `${where}.topMissing`);
   };
   const seenObjects = (v, where) => arr(v, where).forEach((o, i) => {
     const at = `${where}[${i}]`;
@@ -980,6 +981,7 @@ export function checkWorld(w, migrated = false) {
         if (p.category.length > 120) fail(`${at}.category`, '最多 120 个字符');
       }
       if (p.artHeight !== undefined) num(p.artHeight, `${at}.artHeight`, 0, 1000);
+      if (p.thumbMediaId !== undefined && !safeId(p.thumbMediaId)) fail(`${at}.thumbMediaId`, `不合法：${JSON.stringify(p.thumbMediaId)}`);
       if (p.texture !== undefined) textureSpec(p.texture, `${at}.texture`);
       if (p.shadow !== undefined) {
         obj(p.shadow, `${at}.shadow`);

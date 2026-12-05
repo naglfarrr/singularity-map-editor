@@ -15,7 +15,7 @@ import { CS, colName, distToRect, gridDist } from '../core/util';
 import { CLEAR_BANDS, visibleMarks } from './perception';
 import { viewerOf, visionOf } from './sight';
 import { textureImage } from './texture';
-import { WALL_CELLS, drawVolumeObject, drawWallFragment, isVolume, tokenDepthScale, volumeGeom } from './volume';
+import { WALL_CELLS, drawVolumeObject, drawWallFragment, isPlaceholderImage, isVolume, tokenDepthScale, volumeGeom } from './volume';
 
 export type Mode = 'edit' | 'art' | 'prep' | 'run' | 'recap' | 'player';
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -291,7 +291,13 @@ export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: 
   const ghost = player ? (o.ghost ?? (!!o.blocksWhen && !o.blocksWhen.includes(o.state))) : (!!o.blocksWhen && !o.blocksWhen.includes(o.state));
   // ghost 时实时组不发贴图，但玩家标签仍按“有图”处理；图只认 resolver，不认这个标记。
   const textured = !!texture || (player && !!o.textured);
-  const img = texture && imageOf ? imageOf(texture.mediaId) : null;
+  const rawTop = texture && imageOf ? imageOf(texture.mediaId) : null;
+  // 只有立面的素材包会把顶图换成 1×1 透明占位图。平面画法不能把它铺满脚印，
+  // 否则透明图会盖掉物件底色，物件就完全看不见了；这时退到立面图，实在没有就画色块。
+  const topMissing = !!texture?.topMissing || (!!rawTop && isPlaceholderImage(rawTop));
+  const frontImg = topMissing && texture?.frontMediaId && imageOf ? imageOf(texture.frontMediaId) : null;
+  const img = topMissing ? frontImg : rawTop;
+  const drawTexture = img && texture ? (topMissing ? { ...texture, fit: 'contain' as const } : texture) : undefined;
   if (!labelOnly) {
     if (ghost) {
       ctx.save();
@@ -310,8 +316,14 @@ export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: 
       ctx.shadowOffsetX = lift * 0.7 * scale;
       ctx.shadowOffsetY = lift * scale;
       ctx.globalAlpha = (!player && o.hidden ? 0.55 : 1) * alpha;
-      if (img && texture) drawObjectTexture(ctx, img, texture, X + 2, Y + 2, W - 4, H - 4);
-      else {
+      if (img && drawTexture) {
+        // 立面兜底时先铺物件底色：立面图通常是透明底、竖长构图，contain 后两侧不能露地形。
+        if (topMissing) {
+          ctx.fillStyle = o.color;
+          ctx.fillRect(X + 2, Y + 2, W - 4, H - 4);
+        }
+        drawObjectTexture(ctx, img, drawTexture, X + 2, Y + 2, W - 4, H - 4);
+      } else {
         ctx.fillStyle = o.color;
         ctx.fillRect(X + 2, Y + 2, W - 4, H - 4);
       }
@@ -320,6 +332,13 @@ export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: 
       if (!img) {
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+        if (!player && o.hidden) ctx.setLineDash([4, 3]);
+        ctx.strokeRect(X + 2, Y + 2, W - 4, H - 4);
+        ctx.setLineDash([]);
+      } else if (topMissing) {
+        // 立面兜底时给脚印一圈细线，避免和地形糊在一起。
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(0,0,0,0.35)';
         if (!player && o.hidden) ctx.setLineDash([4, 3]);
         ctx.strokeRect(X + 2, Y + 2, W - 4, H - 4);
         ctx.setLineDash([]);

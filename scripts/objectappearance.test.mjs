@@ -103,6 +103,39 @@ test('物件贴图保留 fit/opacity，透明区不补底色', () => {
   assert.equal(faded.drawImage[0].alpha, 0.5);
 });
 
+test('顶图是 1×1 占位时，平面视图用立面图兜底，不再整件透明', () => {
+  const { world, map } = fixture();
+  api.update((d) => {
+    const m = d.maps[0];
+    const g = objectGroup(m);
+    g.texture = { mediaId: 'blank-top', frontMediaId: 'front-art', fit: 'fill' };
+    d.media.push(
+      { id: 'blank-top', name: '占位顶图', mime: 'image/png', size: 68, role: 'top', w: 1, h: 1 },
+      { id: 'front-art', name: '立面图', mime: 'image/png', size: 1000, role: 'front', w: 100, h: 200 },
+    );
+  });
+  const next = api.getWorld();
+  const nextMap = api.findMap(next, map.id);
+  const calls = renderOnce(next, nextMap, 'edit', undefined, {
+    'blank-top': { naturalWidth: 1, naturalHeight: 1 },
+    'front-art': { naturalWidth: 100, naturalHeight: 200, tag: 'front' },
+  });
+  assert.equal(calls.drawImage.length, 1);
+  assert.equal(calls.drawImage[0].args[0].tag, 'front');
+  assert.ok(calls.fillRect.some((c) => c.style === '#123456'), '先铺物件底色');
+  assert.ok(calls.drawImage[0].args.slice(1, 5).map(Math.round).join(',') === '41,34,14,28', '立面按 contain 缩进脚印');
+
+  api.update((d) => {
+    const g = objectGroup(d.maps[0]);
+    g.texture = { mediaId: 'blank-top', fit: 'fill' };
+  });
+  const noFront = renderOnce(api.getWorld(), api.findMap(api.getWorld(), map.id), 'edit', undefined, {
+    'blank-top': { naturalWidth: 1, naturalHeight: 1 },
+  });
+  assert.equal(noFront.drawImage.length, 0);
+  assert.ok(noFront.fillRect.some((c) => c.style === '#123456'), '没有立面时退回色块');
+});
+
 test('清除贴图后回到彩色方块；ghost 状态不画贴图', () => {
   const { world, map } = fixture();
   api.clearObjectTexture(map.id, 'o1');

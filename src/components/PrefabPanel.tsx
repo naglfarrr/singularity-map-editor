@@ -24,6 +24,7 @@ import {
 } from '../runtime/indexAI';
 import { loadAdvisorSettings, saveAdvisorSettings, type AdvisorSettings } from '../runtime/sessionAI';
 import { useBlobUrl } from '../runtime/media';
+import { prefabThumbnailMediaId } from '../runtime/prefabMedia';
 import type { ComboTemplate, MediaMeta, ObjectPrefab } from '../core/types';
 import { objectRect } from '../scene/architecture';
 import { CS } from '../core/util';
@@ -34,7 +35,7 @@ import { useModalEscape } from './useModalEscape';
 
 function Thumb({ mediaId, icon, color, url: remoteUrl }: { mediaId?: string; icon?: string; color?: string; url?: string }) {
   const url = useBlobUrl(mediaId, undefined, remoteUrl);
-  if (url) return <img className="pf-thumb" src={url} alt="" draggable={false} />;
+  if (url) return <img className="pf-thumb" src={url} alt="" draggable={false} loading="lazy" decoding="async" />;
   return <span className="pf-thumb pf-thumb-empty" style={{ borderColor: color ?? undefined }}>{icon || '□'}</span>;
 }
 
@@ -124,8 +125,8 @@ function ComboThumb({ combo }: { combo: ComboTemplate }) {
 function depthOf(path: string) { return path.split('/').length; }
 type MediaItem = MediaMeta & { thumbUrl?: string };
 
-function PrefabTile({ p, armed, global, remote, thumbUrl, onPick, onEdit }: {
-  p: ObjectPrefab; armed: boolean; global?: boolean; remote?: boolean; thumbUrl?: string;
+function PrefabTile({ p, armed, global, remote, thumbMediaId, thumbUrl, onPick, onEdit }: {
+  p: ObjectPrefab; armed: boolean; global?: boolean; remote?: boolean; thumbMediaId?: string; thumbUrl?: string;
   onPick: () => void; onEdit: () => void;
 }) {
   return (
@@ -140,7 +141,7 @@ function PrefabTile({ p, armed, global, remote, thumbUrl, onPick, onEdit }: {
           e.dataTransfer.effectAllowed = 'copy';
         }}
         onClick={onPick}>
-        <Thumb mediaId={p.texture?.mediaId} icon={p.icon} color={p.color} url={thumbUrl} />
+        <Thumb mediaId={thumbMediaId ?? p.texture?.mediaId} icon={p.icon} color={p.color} url={thumbUrl} />
         <span className="pf-name">{p.name}</span>
         <span className="pf-meta">{p.w}×{p.h}{p.category ? ` · ${p.category}` : ''}</span>
       </button>
@@ -218,6 +219,7 @@ export function PrefabPanel() {
     if (scope === 'global') return global.media;
     return (remoteCatalog?.media ?? []).map((m) => ({ ...remoteMediaToMeta(m), thumbUrl: m.url }));
   }, [scope, w, global, remoteCatalog]);
+  const mediaById = useMemo(() => new Map(images.map((m) => [m.id, m])), [images]);
   const cats = useMemo(() => scope === 'project'
     ? collectCategories(w)
     : scope === 'global'
@@ -318,7 +320,7 @@ export function PrefabPanel() {
   }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function remoteThumbFor(p: ObjectPrefab): string | undefined {
-    const id = p.texture?.mediaId ?? p.texture?.frontMediaId;
+    const id = prefabThumbnailMediaId(p, mediaById);
     return id ? remoteCatalog?.media.find((m) => m.id === id)?.url : undefined;
   }
 
@@ -895,7 +897,8 @@ export function PrefabPanel() {
           <div className="pf-grid">
             {shownObjects.map((p) => (
               <PrefabTile key={p.id} p={p} armed={p.id === armedId} global={scope === 'global'}
-                remote={scope === 'remote'} thumbUrl={scope === 'remote' ? remoteThumbFor(p) : undefined}
+                remote={scope === 'remote'} thumbMediaId={prefabThumbnailMediaId(p, mediaById)}
+                thumbUrl={scope === 'remote' ? remoteThumbFor(p) : undefined}
                 onPick={() => {
                   if (scope === 'remote') { importRemotePrefab(p); return; }
                   setEditing(null);

@@ -12,7 +12,7 @@ const temp = await mkdtemp(join(tmpdir(), 'ts-remote-library-'));
 const bundle = join(temp, 'remote.cjs');
 await build({
   stdin: {
-    contents: `export * from './src/runtime/remoteLibrary'; export * from './src/runtime/media'; export * from './src/core/schema.js'; export * from './src/core/defaults';`,
+    contents: `export * from './src/runtime/remoteLibrary'; export * from './src/runtime/prefabMedia'; export * from './src/runtime/media'; export * from './src/core/schema.js'; export * from './src/core/defaults';`,
     resolveDir: root,
   },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
@@ -67,6 +67,45 @@ test('远程条目转成 MediaMeta：只带引用，不带本地 key', () => {
   const media = api.mediaForRemotePrefab(parsed.prefabs[0], parsed);
   assert.equal(media.length, 1);
   assert.equal(media[0].id, 'bed-top');
+});
+
+test('只有立面的元件：缩略图优先 thumbMediaId，1×1 顶图回退立面', () => {
+  const parsed = api.parseRemoteCatalog(catalog({
+    media: [
+      {
+        id: 'frontonly-top', name: '立面占位顶图', mime: 'image/png', size: 68,
+        sha256: sha('a'), url: 'top.png', role: 'top', w: 1, h: 1,
+      },
+      {
+        id: 'front-bed', name: '床-立面', mime: 'image/png', size: 1000,
+        sha256: sha('b'), url: 'front.png', role: 'front', w: 512, h: 384,
+      },
+      {
+        id: 'thumb-bed', name: '床-缩略图', mime: 'image/webp', size: 200,
+        sha256: sha('c'), url: 'thumb.webp', w: 128, h: 96,
+      },
+    ],
+    prefabs: [{
+      id: 'bed', name: '床', w: 1, h: 2, height: 1, color: '#7a8190',
+      thumbMediaId: 'thumb-bed',
+      texture: { mediaId: 'frontonly-top', frontMediaId: 'front-bed' },
+    }],
+  }));
+  const p = parsed.prefabs[0];
+  const media = new Map(parsed.media.map((m) => [m.id, m]));
+  assert.equal(api.prefabThumbnailMediaId(p, media), 'thumb-bed');
+
+  const noThumb = { ...p, thumbMediaId: undefined };
+  assert.equal(api.prefabThumbnailMediaId(noThumb, media), 'front-bed');
+
+  const realTop = {
+    ...noThumb,
+    texture: { mediaId: 'front-bed', frontMediaId: 'front-bed' },
+  };
+  assert.equal(api.prefabThumbnailMediaId(realTop, media), 'front-bed');
+
+  const used = api.mediaForRemotePrefab(p, parsed).map((m) => m.id).sort();
+  assert.deepEqual(used, ['front-bed', 'frontonly-top', 'thumb-bed']);
 });
 
 test('工程校验接受远程媒体，missingMedia 不再把远程引用当缺图', () => {

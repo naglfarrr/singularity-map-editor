@@ -3,6 +3,7 @@
 // 目录里每条素材都带内容哈希和不可变 URL，引用进工程后就是快照，不会跟着目录更新而变。
 import type { MediaMeta, MediaRole, ObjectPrefab } from '../core/types';
 import { normalizeCategory } from '../core/util';
+import { prefabUsedMediaIds } from './prefabMedia';
 
 export const REMOTE_LIBRARY_URL_KEY = 'ts-remote-library-url';
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -73,8 +74,10 @@ function cleanPrefab(v: unknown): ObjectPrefab | null {
   p.height = height;
   if (typeof p.icon !== 'string') p.icon = '';
   if (typeof p.color !== 'string') p.color = '#7a8190';
+  if (p.thumbMediaId !== undefined && (typeof p.thumbMediaId !== 'string' || !SAFE_ID.test(p.thumbMediaId))) return null;
   if (p.texture && (typeof p.texture.mediaId !== 'string' || !SAFE_ID.test(p.texture.mediaId))) return null;
   if (p.texture?.frontMediaId && !SAFE_ID.test(p.texture.frontMediaId)) return null;
+  if (p.texture?.topMissing !== undefined && typeof p.texture.topMissing !== 'boolean') return null;
   if (p.shadow?.mediaId && !SAFE_ID.test(p.shadow.mediaId)) return null;
   const cat = normalizeCategory(typeof p.category === 'string' ? p.category : undefined);
   if (cat) p.category = cat; else delete p.category;
@@ -160,10 +163,9 @@ export function remoteMediaMap(catalog: RemoteCatalog): Map<string, RemoteMediaE
   return new Map(catalog.media.map((m) => [m.id, m]));
 }
 
-/** 一件元件用到的媒体 id（贴图 / 立面 / 影子）。 */
+/** 一件元件用到的媒体 id（缩略图 / 贴图 / 立面 / 影子）。 */
 export function remotePrefabMediaIds(p: ObjectPrefab): string[] {
-  return [p.texture?.mediaId, p.texture?.frontMediaId, p.shadow?.mediaId]
-    .filter((id): id is string => !!id);
+  return prefabUsedMediaIds(p, { includeThumb: true });
 }
 
 /** 把一件远程元件引用进工程时，要一起补进来的媒体元数据。 */

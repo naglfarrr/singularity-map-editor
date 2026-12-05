@@ -121,7 +121,8 @@ export function drawVolumeObject(
   const ghost = player
     ? (o.ghost ?? (!!o.blocksWhen && !o.blocksWhen.includes(o.state)))
     : (!!o.blocksWhen && !o.blocksWhen.includes(o.state));
-  const img = texture && imageOf ? imageOf(texture.mediaId) : null;
+  const rawTop = texture && imageOf ? imageOf(texture.mediaId) : null;
+  const img = texture && !texture.topMissing && rawTop && !isPlaceholderImage(rawTop) ? rawTop : null;
   const w = g.R - g.L;
   const cx = (g.L + g.R) / 2;
 
@@ -325,6 +326,13 @@ export const WALL_CELLS = 1.6;
 function imageSize(img: CanvasImageSource): { w: number; h: number } {
   const v = img as { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number };
   return { w: v.naturalWidth ?? v.width ?? 0, h: v.naturalHeight ?? v.height ?? 0 };
+}
+
+/** 1×1 这类占位图：有 mediaId，但不该当成真实顶面/贴图使用。 */
+export function isPlaceholderImage(img: CanvasImageSource | null | undefined): boolean {
+  if (!img) return false;
+  const { w, h } = imageSize(img);
+  return w <= 1 || h <= 1;
 }
 
 /**

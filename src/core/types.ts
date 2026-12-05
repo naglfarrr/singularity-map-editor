@@ -40,6 +40,11 @@ export interface TextureSpec {
    * 没有就保持平面画法——俯视图拉伸成正面只会糊成一团，不如等画师给。
    */
   frontMediaId?: Id;
+  /**
+   * 明确标记「没有真实顶视图」。这类素材通常只有立面图，mediaId 只是占位图；
+   * 平面视图会把 frontMediaId 缩进脚印里兜底，假俯视不画占位顶面。
+   */
+  topMissing?: boolean;
 }
 /** 一张墙皮的立面带：左右端头按像素裁切，中段横向拉伸（九宫格只做横向）。 */
 export interface WallSkin {
@@ -236,6 +241,8 @@ export interface ObjectPrefab {
   color: string;
   /** 顶视图 + 立面图 + 铺法 + 不透明度，和 map.groups 里的物件贴图同形。 */
   texture?: TextureSpec;
+  /** 素材索引里用的小图；缺省用顶视图，顶图是占位/缺失时退到立面图。 */
+  thumbMediaId?: Id;
   shadow?: ShadowSpec;
   states?: string[];
   blocksWhen?: number[];
