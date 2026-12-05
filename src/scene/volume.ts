@@ -96,7 +96,7 @@ function contentRect(key: string | undefined, img: CanvasImageSource): { x: numb
  * 只有立面图的物件：不补整脚印的顶面，按立面图内容比例画成 billboard。
  * - 宽高按 contentRect（裁掉透明边后的内容）保持比例，底边钉在脚印底边；
  * - 不铺物件底色，透明区露地形，长椅这类镂空家具才不会被填成一块板；
- * - 顶上加一条很薄的顶边，只提示厚度，不画整块顶面。
+ * - 不画顶面，也不额外加顶边——没有真实顶图时不假装厚度。
  */
 function drawFrontOnly(
   ctx: CanvasRenderingContext2D, o: MapObject, g: VolumeGeom,
@@ -116,12 +116,6 @@ function drawFrontOnly(
   const drawH = vh * scale;
   const x = g.L + (w - drawW) / 2;
   const y = g.base - drawH;
-
-  const lip = Math.max(1, Math.min(CS * 0.18, drawH * 0.14));
-  ctx.fillStyle = shadeColor(o.color, 0.78);
-  ctx.fillRect(x, y - lip, drawW, lip);
-  ctx.fillStyle = 'rgba(255,255,255,0.10)';
-  ctx.fillRect(x, y - lip, drawW, Math.max(1, lip * 0.30));
 
   ctx.save();
   ctx.globalAlpha *= Math.max(0, Math.min(1, texture.opacity ?? 1));

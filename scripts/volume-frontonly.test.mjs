@@ -77,8 +77,7 @@ test('顶图是 1×1 占位时，只画 billboard，不补整脚印顶面', () =
     c.style === '#b08968' && c.args[2] === OLD_ROOF.w && c.args[3] === OLD_ROOF.h),
   '不能再用物件底色铺整块顶面');
 
-  const lip = calls.fillRect.find((c) => c.args[2] === w && c.args[3] < 6 && c.args[1] < y);
-  assert.ok(lip, '顶上加一条很薄的厚度条');
+  assert.equal(calls.fillRect.length, 0, '不再额外画顶边/横杠');
 });
 
 test('标了 topMissing、顶图加载不到时也走 billboard', () => {
