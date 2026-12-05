@@ -6,18 +6,18 @@ import { TIER_LABEL } from '../core/types';
 import { MapCanvas } from './MapCanvas';
 import { UTTERANCE_MAX } from '../rules/dialogue';
 import { MediaView } from './MediaPanel';
-import { applyMediaIndex, mediaChanged } from '../runtime/media';
+import { applyMediaIndex, mediaChanged, mediaIsRemote } from '../runtime/media';
 import { assetKeyOf, createAssetReceiver, isAssetMessage, type AssetReceiver } from '../runtime/assets';
 import { DiceTray, type DiceTrayRecord } from './DiceTray';
 import { hpOf } from '../rules/combat';
 import { groupPublicSkills } from '../core/skillTree';
 import { damageLanded, damageLost } from '../runtime/trial';
 
-export type PlayerMedia = { mediaId: string; label: string; mime: string; blob?: Blob; failed?: boolean; progress?: { received: number; total?: number } };
+export type PlayerMedia = { mediaId: string; label: string; mime: string; blob?: Blob; url?: string; failed?: boolean; progress?: { received: number; total?: number } };
 
-/** 线上播放拿到的是内容 key，没有 Blob：交给宿主按 key 去要文件。 */
-export function requestPlayMedia(receiver: AssetReceiver | null, online: boolean, mediaId: string, blob?: Blob): void {
-  if (online && receiver && !blob) void receiver.retry([mediaId]);
+/** 线上播放拿到的是内容 key，没有 Blob：交给宿主按 key 去要文件。远程素材给 URL，不再向主持端要。 */
+export function requestPlayMedia(receiver: AssetReceiver | null, online: boolean, mediaId: string, blob?: Blob, url?: string): void {
+  if (online && receiver && !blob && !url) void receiver.retry([mediaId]);
 }
 
 /** 玩家端媒体浮层：载入中、失败重试、成功后的视频/音频/图片/PDF。 */
@@ -38,7 +38,7 @@ export function PlayerMediaOverlay({ media, armed, onRetry, onEnded }: {
       ) : (
         <>
           {media.mime.startsWith('audio') && <span>♪ {media.label}</span>}
-          <MediaView key={media.mediaId} mediaId={media.mediaId} blob={media.blob} mime={media.mime} autoPlay onEnded={onEnded} progress={media.progress} />
+          <MediaView key={media.mediaId} mediaId={media.mediaId} blob={media.blob} url={media.url} mime={media.mime} autoPlay onEnded={onEnded} progress={media.progress} />
         </>
       )}
     </div>
@@ -137,8 +137,8 @@ export function PlayerView() {
         if (pending) setPending((cur) => (cur?.id === pending.id ? cur : pending));
         else { setPending(null); setRolled(null); }
         setCodeRequest(m.world.pendingCode ?? null);
-        // 线上房间：贴图/物件媒体不在 world JSON 里，按存储名向主持人要；本地窗口直接读同源库。
-        if (onlineNow && assets.current) void assets.current.request((m.world.media ?? []).map(assetKeyOf));
+        // 线上房间：本地贴图/物件媒体按存储名向主持人要；远程素材由玩家从 CDN 直接拉。
+        if (onlineNow && assets.current) void assets.current.request((m.world.media ?? []).filter((mm) => !mediaIsRemote(mm)).map(assetKeyOf));
       } else if (m.type === 'judge-request') { setPending(m.judgment); setRolled(null); }
       else if (m.type === 'judge-cancel') { setPending(null); setRolled(null); }
       else if (m.type === 'code-request') { setCodeRequest(m.request); }
@@ -150,9 +150,9 @@ export function PlayerView() {
       else if (m.type === 'move-result') setMoveNote(m.ok ? (m.kind === 'prompt' ? { ok: true, msg: m.msg } : null) : { ok: false, msg: m.msg });
       else if (m.type === 'play') {
         if (mediaRef.current) assets.current?.cancel([mediaRef.current.mediaId]);
-        setMedia({ mediaId: m.mediaId, label: m.label, mime: m.mime, blob: m.blob, failed: false, progress: undefined });
-        // 线上没有 blob：按内容 key 向主持端要文件；本地窗口直接读同源库。
-        requestPlayMedia(assets.current, onlineNow, m.mediaId, m.blob);
+        setMedia({ mediaId: m.mediaId, label: m.label, mime: m.mime, blob: m.blob, url: m.url, failed: false, progress: undefined });
+        // 线上没有 blob：按内容 key 向主持端要文件；远程 URL 直接加载；本地窗口直接读同源库。
+        requestPlayMedia(assets.current, onlineNow, m.mediaId, m.blob, m.url);
       }
       else if (m.type === 'stop') {
         if (mediaRef.current) assets.current?.cancel([mediaRef.current.mediaId]);

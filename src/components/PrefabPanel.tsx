@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { canEditMap, getUI, selectedObjectIds, setUI, toast, useUI, useWorld } from '../core/store';
 import {
+  addRemoteMediaToProject, addRemotePrefabsToGlobal, addRemotePrefabsToProject,
   copyGlobalPrefabToProject, copyPrefabToGlobal, deletePrefab, exportGlobalLibrary, importGlobalLibrary, refreshGlobalFromObject, refreshPrefabFromObject,
   renamePrefab, renameCombo, saveObjectToGlobal, savePrefabFromObject, setMediaCategory, setPrefabCategory, deleteCombo, saveComboFromSelection,
   transformObjects, type ComboRotation,
@@ -13,13 +14,17 @@ import {
 } from '../runtime/prefabImport';
 import { inspectLibraryZip, type LibraryInfo } from '../runtime/prefabFile';
 import {
+  fetchRemoteCatalog, loadRemoteLibraryUrl, mediaForRemotePrefab, remoteMediaToMeta,
+  saveRemoteLibraryUrl, type RemoteCatalog,
+} from '../runtime/remoteLibrary';
+import {
   applyIndexReply, buildIndexContext, buildIndexContextFor, collectCategories, collectCategoriesOf, isWeakCategory,
   mergeDraftSuggestion, parseIndexReply, requestDraftClassify, requestFolderClassify, requestIndexAI, requestRoleClassify,
   type DraftGuessItem, type FolderGuessItem, type RoleGuessGroup,
 } from '../runtime/indexAI';
 import { loadAdvisorSettings, saveAdvisorSettings, type AdvisorSettings } from '../runtime/sessionAI';
 import { useBlobUrl } from '../runtime/media';
-import type { ComboTemplate, ObjectPrefab } from '../core/types';
+import type { ComboTemplate, MediaMeta, ObjectPrefab } from '../core/types';
 import { objectRect } from '../scene/architecture';
 import { CS } from '../core/util';
 import { Row, Section } from './fields';
@@ -27,8 +32,8 @@ import { useModalEscape } from './useModalEscape';
 
 /** 左栏「素材索引」：成型的物件（拖到地图上）+ 贴图归类 + 交给 AI 分类。 */
 
-function Thumb({ mediaId, icon, color }: { mediaId?: string; icon?: string; color?: string }) {
-  const url = useBlobUrl(mediaId);
+function Thumb({ mediaId, icon, color, url: remoteUrl }: { mediaId?: string; icon?: string; color?: string; url?: string }) {
+  const url = useBlobUrl(mediaId, undefined, remoteUrl);
   if (url) return <img className="pf-thumb" src={url} alt="" draggable={false} />;
   return <span className="pf-thumb pf-thumb-empty" style={{ borderColor: color ?? undefined }}>{icon || '□'}</span>;
 }
@@ -117,24 +122,31 @@ function ComboThumb({ combo }: { combo: ComboTemplate }) {
 }
 
 function depthOf(path: string) { return path.split('/').length; }
+type MediaItem = MediaMeta & { thumbUrl?: string };
 
-function PrefabTile({ p, armed, global, onPick, onEdit }: {
-  p: ObjectPrefab; armed: boolean; global?: boolean; onPick: () => void; onEdit: () => void;
+function PrefabTile({ p, armed, global, remote, thumbUrl, onPick, onEdit }: {
+  p: ObjectPrefab; armed: boolean; global?: boolean; remote?: boolean; thumbUrl?: string;
+  onPick: () => void; onEdit: () => void;
 }) {
   return (
     <div className={`pf-tile ${armed ? 'on' : ''}`}>
-      <button className="pf-main" draggable
-        title={`拖到地图上，或点一下再点地图：${p.name} · ${p.w}×${p.h}${p.artHeight ? ` · 立面 ${p.artHeight} 格` : ''}`}
+      <button className="pf-main" draggable={!remote}
+        title={remote
+          ? `点一下把「${p.name}」引用到本工程；再点地图放置`
+          : `拖到地图上，或点一下再点地图：${p.name} · ${p.w}×${p.h}${p.artHeight ? ` · 立面 ${p.artHeight} 格` : ''}`}
         onDragStart={(e) => {
+          if (remote) { e.preventDefault(); return; }
           e.dataTransfer.setData(global ? 'application/x-ts-prefab-global' : 'application/x-ts-prefab', p.id);
           e.dataTransfer.effectAllowed = 'copy';
         }}
         onClick={onPick}>
-        <Thumb mediaId={p.texture?.mediaId} icon={p.icon} color={p.color} />
+        <Thumb mediaId={p.texture?.mediaId} icon={p.icon} color={p.color} url={thumbUrl} />
         <span className="pf-name">{p.name}</span>
         <span className="pf-meta">{p.w}×{p.h}{p.category ? ` · ${p.category}` : ''}</span>
       </button>
-      <button className="pf-edit-btn" title="改名字 / 分类 / 删除" onClick={onEdit}>⋯</button>
+      {remote
+        ? <button className="pf-edit-btn" title="引用到本工程" aria-label={`引用 ${p.name}`} onClick={onPick}>＋</button>
+        : <button className="pf-edit-btn" title="改名字 / 分类 / 删除" onClick={onEdit}>⋯</button>}
     </div>
   );
 }
@@ -143,8 +155,12 @@ export function PrefabPanel() {
   const w = useWorld();
   const ui = useUI();
   const edit = canEditMap(ui);
-  const [scope, setScope] = useState<'project' | 'global'>('project');
+  const [scope, setScope] = useState<'project' | 'global' | 'remote'>('project');
   const [tab, setTab] = useState<'object' | 'media' | 'combo'>('object');
+  const [remoteUrl, setRemoteUrl] = useState(() => loadRemoteLibraryUrl());
+  const [remoteCatalog, setRemoteCatalog] = useState<RemoteCatalog | null>(null);
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [remoteNote, setRemoteNote] = useState('');
   const [comboRot, setComboRot] = useState<ComboRotation>(0);
   const [comboMirror, setComboMirror] = useState(false);
   const [q, setQ] = useState('');
@@ -180,6 +196,7 @@ export function PrefabPanel() {
   const [impAiKey, setImpAiKey] = useState('');
   const [impAiBusy, setImpAiBusy] = useState(false);
   const impAiAbort = useRef<AbortController | null>(null);
+  const remoteAbort = useRef<AbortController | null>(null);
   const libInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
 
@@ -190,15 +207,22 @@ export function PrefabPanel() {
   const aiKey = useRef<HTMLInputElement>(null);
   const aiAbort = useRef<AbortController | null>(null);
 
-  useEffect(() => () => { aiAbort.current?.abort(); impAiAbort.current?.abort(); }, []);
+  useEffect(() => () => { aiAbort.current?.abort(); impAiAbort.current?.abort(); remoteAbort.current?.abort(); }, []);
   useEffect(() => { folderInput.current?.setAttribute('webkitdirectory', ''); }, [impOpen]);
 
   const global = usePrefabCatalog();
-  const prefabs = scope === 'project' ? (w.prefabs ?? []) : global.prefabs;
-  const images = useMemo(() => (scope === 'project' ? w.media : global.media).filter((m) => m.mime.startsWith('image/')), [scope, w, global]);
+  const remotePrefabs = remoteCatalog?.prefabs ?? [];
+  const prefabs = scope === 'project' ? (w.prefabs ?? []) : scope === 'global' ? global.prefabs : remotePrefabs;
+  const images = useMemo<MediaItem[]>(() => {
+    if (scope === 'project') return w.media;
+    if (scope === 'global') return global.media;
+    return (remoteCatalog?.media ?? []).map((m) => ({ ...remoteMediaToMeta(m), thumbUrl: m.url }));
+  }, [scope, w, global, remoteCatalog]);
   const cats = useMemo(() => scope === 'project'
     ? collectCategories(w)
-    : collectCategoriesOf(global.media, global.prefabs), [scope, w, global]);
+    : scope === 'global'
+      ? collectCategoriesOf(global.media, global.prefabs)
+      : collectCategoriesOf(images, remotePrefabs), [scope, w, global, images, remotePrefabs]);
 
   const objects = useMemo(() => prefabs.filter((p) => {
     if (cat && !(p.category ?? '').startsWith(cat)) return false;
@@ -225,7 +249,8 @@ export function PrefabPanel() {
     ? images.filter((m) => (m.category ?? '').startsWith(prefix)).length
     : prefabs.filter((p) => (p.category ?? '').startsWith(prefix)).length;
 
-  const armedId = scope === 'project' ? (ui.pendingPrefab ?? null) : (ui.pendingGlobalPrefab ?? null);
+  const armedId = scope === 'project' ? (ui.pendingPrefab ?? null)
+    : scope === 'global' ? (ui.pendingGlobalPrefab ?? null) : null;
   const combos = w.combos ?? [];
   const armedCombo = combos.find((c) => c.id === ui.pendingCombo?.id);
   const selected = ui.selection?.type === 'object' ? ui.selection : null;
@@ -266,6 +291,61 @@ export function PrefabPanel() {
     if (id) toast(scope === 'project' ? '已存进物件库' : '已存进全局库');
   }
 
+  async function loadRemote() {
+    const url = remoteUrl.trim();
+    if (!url) { setRemoteNote('先填远程库目录地址'); return; }
+    if (remoteBusy) return;
+    remoteAbort.current?.abort();
+    const controller = new AbortController();
+    remoteAbort.current = controller;
+    setRemoteBusy(true); setRemoteNote('正在加载远程库…');
+    try {
+      const cat = await fetchRemoteCatalog(url, controller.signal);
+      if (controller.signal.aborted) return;
+      setRemoteCatalog(cat);
+      saveRemoteLibraryUrl(url);
+      setRemoteNote(`已加载 ${cat.media.length} 张图、${cat.prefabs.length} 件元件${cat.exportedAt ? ` · ${new Date(cat.exportedAt).toLocaleString()}` : ''}`);
+    } catch (e) {
+      if (!controller.signal.aborted) setRemoteNote(e instanceof Error ? e.message : '远程库加载失败');
+    } finally {
+      if (remoteAbort.current === controller) { remoteAbort.current = null; setRemoteBusy(false); }
+    }
+  }
+
+  useEffect(() => {
+    if (scope !== 'remote' || remoteCatalog || remoteBusy || !remoteUrl.trim()) return;
+    void loadRemote();
+  }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function remoteThumbFor(p: ObjectPrefab): string | undefined {
+    const id = p.texture?.mediaId ?? p.texture?.frontMediaId;
+    return id ? remoteCatalog?.media.find((m) => m.id === id)?.url : undefined;
+  }
+
+  function importRemotePrefab(p: ObjectPrefab, target: 'project' | 'global' = 'project') {
+    if (!remoteCatalog) return;
+    if (target === 'project' && !canEditMap(getUI())) { toast('当前是只读状态，不能改本工程'); return; }
+    const media = mediaForRemotePrefab(p, remoteCatalog);
+    if (target === 'global') {
+      const ids = addRemotePrefabsToGlobal([p], media);
+      if (ids.length) toast('已引用到全局库');
+      return;
+    }
+    const ids = addRemotePrefabsToProject([p], media);
+    if (!ids[0]) { toast('没能引用这个元件'); return; }
+    setEditing(null);
+    setUI({ pendingPrefab: ids[0], pendingGlobalPrefab: null, pendingCombo: null, tool: 'select' });
+    toast('已引用到本工程；点地图放置');
+  }
+
+  function importRemoteMedia(m: MediaItem) {
+    if (!canEditMap(getUI())) { toast('当前是只读状态，不能改本工程'); return; }
+    const entry = remoteCatalog?.media.find((x) => x.id === m.id);
+    if (!entry) { toast('远程库里找不到这张图'); return; }
+    const added = addRemoteMediaToProject([remoteMediaToMeta(entry)]);
+    toast(added ? '已引用到本工程媒体库' : '这张图已经在工程里了');
+  }
+
   function commitComboName() {
     if (!comboEditing) return;
     const name = comboEditing.name.trim();
@@ -274,7 +354,11 @@ export function PrefabPanel() {
     setComboEditing(null);
   }
 
-  const indexContext = scope === 'project' ? buildIndexContext(w) : buildIndexContextFor(global.media, global.prefabs);
+  const indexContext = scope === 'project'
+    ? buildIndexContext(w)
+    : scope === 'global'
+      ? buildIndexContextFor(global.media, global.prefabs)
+      : buildIndexContextFor(remoteCatalog?.media ?? [], remotePrefabs);
 
   function copyContext() {
     navigator.clipboard?.writeText(indexContext).then(
@@ -284,6 +368,7 @@ export function PrefabPanel() {
   }
 
   function applyParsed(text: string, source: string) {
+    if (scope === 'remote') { setAiNote('远程库是只读目录：先把元件/贴图引用到本工程，再分类。'); return; }
     const parsed = parseIndexReply(text);
     if ('error' in parsed) { setAiNote(`${source}：${parsed.error}`); return; }
     const r = scope === 'project' ? applyIndexReply(parsed) : applyGlobalAssignments(parsed);
@@ -297,7 +382,7 @@ export function PrefabPanel() {
 
   function openImporter() {
     setImpOpen(true); setDrafts([]); setImpFiles([]); setImpStripRoot(false); setImpNote(''); setImpSkipped(new Set());
-    setImpTarget(scope === 'project' && !edit ? 'global' : scope); setImpW(1); setImpH(1); setImpHeight(1);
+    setImpTarget(scope === 'global' ? 'global' : scope === 'project' && !edit ? 'global' : 'project'); setImpW(1); setImpH(1); setImpHeight(1);
   }
 
   function useFiles(files: ImportFile[], stripRoot: boolean): string | undefined {
@@ -643,11 +728,11 @@ export function PrefabPanel() {
   }
 
   return (
-    <Section title="素材索引" extra={
+    <Section title="素材索引" extra={scope === 'remote' ? undefined : (
       <button className="small" onClick={() => { setAiOpen(true); setAiNote(''); setReply(''); }} title="把清单交给 AI，把它回的分类 JSON 贴回来">
         AI 分类
       </button>
-    }>
+    )}>
       <div className="pf-scope">
         <button className={`pf-scope-btn ${scope === 'project' ? 'on' : ''}`}
           onClick={() => { setScope('project'); setCat(''); setEditing(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null, pendingCombo: null }); }}>
@@ -657,20 +742,37 @@ export function PrefabPanel() {
           onClick={() => { setScope('global'); setTab(tab === 'combo' ? 'object' : tab); setCat(''); setEditing(null); setComboEditing(null); setComboDelete(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null, pendingCombo: null }); }}>
           全局库 <span className="pf-count">{global.prefabs.length}</span>
         </button>
+        <button className={`pf-scope-btn ${scope === 'remote' ? 'on' : ''}`}
+          onClick={() => { setScope('remote'); setTab(tab === 'combo' ? 'object' : tab); setCat(''); setEditing(null); setMediaSel(null); setComboEditing(null); setComboDelete(null); setUI({ pendingPrefab: null, pendingGlobalPrefab: null, pendingCombo: null }); }}>
+          远程库 <span className="pf-count">{remoteCatalog?.prefabs.length ?? 0}</span>
+        </button>
       </div>
-      <div className="pf-lib-row">
-        {scope === 'global' && (
-          <>
-            <button className="small" disabled={libBusy || (!global.prefabs.length && !global.media.length)} onClick={exportLib} title="把全局库打成 .tslib.zip，给另一台机器导入">导出库</button>
-            <button className="small" disabled={libBusy} onClick={() => libInput.current?.click()} title="导入另一台机器的素材库；没有 library.json 的普通 zip 会转到批量导入">导入库…</button>
-            <input ref={libInput} type="file" accept=".zip,application/zip" style={{ display: 'none' }} onChange={pickLibrary} />
-          </>
-        )}
-        {(edit || scope === 'global') && tab === 'object' && (
-          <button className="small" onClick={openImporter} title="从一个文件夹或 zip 批量导入散图：名字-顶视 / -立面 / -影子">批量导入图片</button>
-        )}
-        <span className="pf-lib-note">{libNote}</span>
-      </div>
+      {scope === 'remote' && (
+        <div className="pf-lib-row">
+          <input className="pf-search" style={{ flex: '1 1 220px', minWidth: 0 }} value={remoteUrl}
+            onChange={(e) => setRemoteUrl(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void loadRemote(); }}
+            placeholder="远程库目录地址，如 https://static.game.singularity7.fun/catalogs/latest.json" spellCheck={false} />
+          <button className="small" disabled={remoteBusy} onClick={() => void loadRemote()}>{remoteBusy ? '加载中…' : '加载 / 刷新'}</button>
+          {remoteUrl && <button className="small" disabled={remoteBusy} onClick={() => { setRemoteCatalog(null); setRemoteUrl(''); saveRemoteLibraryUrl(''); setRemoteNote('已清空远程库地址'); }}>清空</button>}
+          <span className="pf-lib-note">{remoteNote}</span>
+        </div>
+      )}
+      {scope !== 'remote' && (
+        <div className="pf-lib-row">
+          {scope === 'global' && (
+            <>
+              <button className="small" disabled={libBusy || (!global.prefabs.length && !global.media.length)} onClick={exportLib} title="把全局库打成 .tslib.zip，给另一台机器导入">导出库</button>
+              <button className="small" disabled={libBusy} onClick={() => libInput.current?.click()} title="导入另一台机器的素材库；没有 library.json 的普通 zip 会转到批量导入">导入库…</button>
+              <input ref={libInput} type="file" accept=".zip,application/zip" style={{ display: 'none' }} onChange={pickLibrary} />
+            </>
+          )}
+          {((edit && scope === 'project') || scope === 'global') && tab === 'object' && (
+            <button className="small" onClick={openImporter} title="从一个文件夹或 zip 批量导入散图：名字-顶视 / -立面 / -影子">批量导入图片</button>
+          )}
+          <span className="pf-lib-note">{libNote}</span>
+        </div>
+      )}
       <div className="pf-tabs">
         <button className={tab === 'object' ? 'on' : ''} onClick={() => { setTab('object'); setEditing(null); setMediaSel(null); setComboEditing(null); setComboDelete(null); }}>物件</button>
         <button className={tab === 'media' ? 'on' : ''} onClick={() => { setTab('media'); setEditing(null); setComboEditing(null); setComboDelete(null); }}>贴图</button>
@@ -767,7 +869,7 @@ export function PrefabPanel() {
       {tab !== 'combo' && <>
         <div className="pf-head">
           <input className="pf-search" value={q} placeholder="搜名字 / 分类" onChange={(e) => setQ(e.target.value)} />
-          {edit && tab === 'object' && (
+          {edit && scope !== 'remote' && tab === 'object' && (
             <button className="small" disabled={!selected} title={selected ? '把当前选中的物件存成元件' : '先在地图上选中一件物件'}
               onClick={saveCurrentObject}>＋ 存当前物件</button>
           )}
@@ -793,7 +895,9 @@ export function PrefabPanel() {
           <div className="pf-grid">
             {shownObjects.map((p) => (
               <PrefabTile key={p.id} p={p} armed={p.id === armedId} global={scope === 'global'}
+                remote={scope === 'remote'} thumbUrl={scope === 'remote' ? remoteThumbFor(p) : undefined}
                 onPick={() => {
+                  if (scope === 'remote') { importRemotePrefab(p); return; }
                   setEditing(null);
                   const next = armedId === p.id ? null : p.id;
                   if (scope === 'project') setUI({ pendingPrefab: next, pendingGlobalPrefab: null, pendingCombo: null, tool: 'select' });
@@ -804,10 +908,12 @@ export function PrefabPanel() {
           </div>
           {objects.length === 0 && (
             <details className="empty-fold">
-              <summary>{prefabs.length ? '这个分类下没有物件' : scope === 'global' ? '全局库还是空的' : '物件库还是空的'}</summary>
+              <summary>{prefabs.length ? '这个分类下没有物件' : scope === 'global' ? '全局库还是空的' : scope === 'remote' ? (remoteCatalog ? '远程库没有物件' : '远程库还没有加载') : '物件库还是空的'}</summary>
               <div className="hint">{prefabs.length ? '换个分类或清空搜索。' : scope === 'global'
                 ? '把本工程里的元件「存到全局」，或者批量导入。'
-                : '摆好一件家具，选中它，再点「＋ 存当前物件」。以后就能从这里拖出来。'}</div>
+                : scope === 'remote'
+                  ? (remoteCatalog ? '远程目录里没有元件；可以到贴图页签引用图片。' : '在上面填远程库目录地址（library.json）再点「加载 / 刷新」。发布用 scripts/library.mjs。')
+                  : '摆好一件家具，选中它，再点「＋ 存当前物件」。以后就能从这里拖出来。'}</div>
             </details>
           )}
           {objects.length > CAP && <div className="hint">只画前 {CAP} 件（共 {objects.length} 件）：用搜索或上面的分类缩小范围。</div>}
@@ -848,7 +954,7 @@ export function PrefabPanel() {
               <button key={m.id} className={`pf-tile pf-media-tile ${m.id === mediaSel ? 'on' : ''}`}
                 title={`${m.name}${m.w && m.h ? ` · ${m.w}×${m.h}` : ''}${m.category ? ` · ${m.category}` : ' · 未分类'}`}
                 onClick={() => setMediaSel(m.id)}>
-                <Thumb mediaId={m.id} />
+                <Thumb mediaId={m.id} url={m.thumbUrl} />
                 <span className="pf-name">{m.name}</span>
                 <span className="pf-meta">{m.w && m.h ? `${m.w}×${m.h}` : ''}{m.category ? ` · ${m.category}` : ''}</span>
               </button>
@@ -856,27 +962,40 @@ export function PrefabPanel() {
           </div>
           {mediaList.length === 0 && (
             <details className="empty-fold">
-              <summary>{images.length ? '这个分类下没有贴图' : scope === 'global' ? '全局库还没有贴图' : '媒体库还没有图片'}</summary>
+              <summary>{images.length ? '这个分类下没有贴图' : scope === 'global' ? '全局库还没有贴图' : scope === 'remote' ? (remoteCatalog ? '远程库没有贴图' : '远程库还没有加载贴图') : '媒体库还没有图片'}</summary>
               <div className="hint">{images.length ? '换个分类或清空搜索。' : scope === 'global'
                 ? '导入元件时图片会一起带进来。'
-                : '先在「媒体库」上传。'}</div>
+                : scope === 'remote'
+                  ? (remoteCatalog ? '远程目录里没有贴图；可以到物件页签引用元件。' : '先加载远程库目录；贴图会按分类和搜索列出来。')
+                  : '先在「媒体库」上传。'}</div>
             </details>
           )}
           {mediaList.length > CAP && <div className="hint">只画前 {CAP} 张（共 {mediaList.length} 张）：用搜索或上面的分类缩小范围。</div>}
           {mediaEditing && (
             <div className="pf-editor">
               <div className="pf-editor-title">{mediaEditing.name} <span className="muted">{mediaEditing.w && mediaEditing.h ? `${mediaEditing.w}×${mediaEditing.h}` : ''}</span></div>
-              <Row label="分类"><input list="pf-cat-list" value={mediaCat} placeholder="墙面/墙皮"
-                onChange={(e) => setMediaCat(e.target.value)} /></Row>
+              {scope !== 'remote' && (
+                <Row label="分类"><input list="pf-cat-list" value={mediaCat} placeholder="墙面/墙皮"
+                  onChange={(e) => setMediaCat(e.target.value)} /></Row>
+              )}
               <div className="inline">
-                <button className="small" onClick={() => {
-                  if (scope === 'project') setMediaCategory(mediaEditing.id, mediaCat); else setGlobalMediaCategory(mediaEditing.id, mediaCat);
-                  toast('已归类');
-                }}>保存</button>
-                <button className="small" onClick={() => {
-                  if (scope === 'project') setMediaCategory(mediaEditing.id, null); else setGlobalMediaCategory(mediaEditing.id, null);
-                  setMediaCat(''); toast('已移到未分类');
-                }}>清空分类</button>
+                {scope === 'remote' ? (
+                  <>
+                    <button className="small" onClick={() => importRemoteMedia(mediaEditing)}>引用到本工程</button>
+                    <span className="hint">{mediaEditing.remote?.sha256 ? `SHA-256 ${mediaEditing.remote.sha256.slice(0, 12)}…` : '远程引用只读'}</span>
+                  </>
+                ) : (
+                  <>
+                    <button className="small" onClick={() => {
+                      if (scope === 'project') setMediaCategory(mediaEditing.id, mediaCat); else setGlobalMediaCategory(mediaEditing.id, mediaCat);
+                      toast('已归类');
+                    }}>保存</button>
+                    <button className="small" onClick={() => {
+                      if (scope === 'project') setMediaCategory(mediaEditing.id, null); else setGlobalMediaCategory(mediaEditing.id, null);
+                      setMediaCat(''); toast('已移到未分类');
+                    }}>清空分类</button>
+                  </>
+                )}
               </div>
             </div>
           )}

@@ -45,8 +45,11 @@ export async function buildLibraryZip(catalog: LibrarySnapshot, io: LibraryIO = 
   const load = io.loadBlob ?? ((key: string) => getRaw(key));
   const files = new Map<string, Blob>();
   const missing: string[] = [];
-  const keptMedia: Array<MediaMeta & { file: string }> = [];
+  type LibraryMedia = MediaMeta & { file?: string };
+  const keptMedia: LibraryMedia[] = [];
   for (const m of exportMedia) {
+    // 远程引用不需要本地文件：目录里保留 URL + 哈希即可。
+    if (m.remote?.url) { keptMedia.push({ ...m }); continue; }
     const blob = await load(m.key ?? m.id);
     if (!blob) { missing.push(m.id); continue; }
     const file = `media/${m.id}.${extOf(m.mime)}`;
@@ -60,7 +63,7 @@ export async function buildLibraryZip(catalog: LibrarySnapshot, io: LibraryIO = 
   const json = {
     kind: KIND, version: 1, exportedAt: Date.now(),
     prefabs: prefabs.map((p) => ({ ...p })),
-    media: keptMedia.map(({ file, ...m }) => ({ ...m, file })),
+    media: keptMedia.map(({ file, ...m }) => (file ? { ...m, file } : m)),
   };
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
@@ -83,7 +86,8 @@ export async function inspectLibraryZip(file: Blob): Promise<LibraryInfo | null>
   try { data = JSON.parse(text); } catch { throw new Error('素材库目录不是合法 JSON'); }
   if (!isRecord(data) || data.kind !== KIND || data.version !== 1) throw new Error('不是这个编辑器导出的素材库（或版本不认识）');
   const prefabs = Array.isArray(data.prefabs) ? data.prefabs.filter(cleanPrefab).length : 0;
-  const media = Array.isArray(data.media) ? data.media.filter(isRecord).filter((m) => typeof m.file === 'string').length : 0;
+  const media = Array.isArray(data.media) ? data.media.filter(isRecord).filter((m) =>
+    typeof m.file === 'string' || (!!m.remote && typeof m.remote === 'object' && typeof (m.remote as { url?: unknown }).url === 'string')).length : 0;
   return { prefabs, media, images: media };
 }
 
@@ -107,7 +111,13 @@ export async function readLibraryZip(file: Blob, io: LibraryIO = {}): Promise<Li
   for (const m of rawMedia) {
     const meta = cleanMedia(m);
     const path = typeof m.file === 'string' ? m.file : '';
-    if (!meta || !path) { if (meta) missing.push(meta.id); continue; }
+    if (!meta) continue;
+    // 远程条目没有文件：直接把 URL + 哈希收进库，不要求本地字节。
+    if (!path) {
+      if (meta.remote?.url) media.push(meta);
+      else missing.push(meta.id);
+      continue;
+    }
     const fileEntry = zip.file(path);
     if (!fileEntry) { missing.push(meta.id); continue; }
     const buffer = await fileEntry.async('uint8array');

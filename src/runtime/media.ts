@@ -40,9 +40,21 @@ export const delBlob = (key: string) => tx('readwrite', (s) => s.delete(key));
 // 当前世界里媒体 ID → 存储名（世界一变，store 就调用 setMediaIndex）
 let keyOf = new Map<string, string>();
 let mimeOf = new Map<string, string>();
+let remoteOf = new Map<string, string>();
+let remoteShaOf = new Map<string, string>();
+
+/** 远程条目必须至少有一个 http(s) 地址；坏的条目跳过，不让它把整页 render 抛掉。 */
+function remoteUrlOfMeta(m: MediaMeta): string | undefined {
+  const url = m?.remote?.url;
+  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : undefined;
+}
+
 export function setMediaIndex(list: MediaMeta[]) {
   keyOf = new Map(list.map((m) => [m.id, m.key ?? m.id]));
   mimeOf = new Map(list.map((m) => [m.id, m.mime]));
+  remoteOf = new Map(list.filter((m) => remoteUrlOfMeta(m)).map((m) => [m.id, remoteUrlOfMeta(m)!]));
+  remoteShaOf = new Map(list.filter((m) => remoteUrlOfMeta(m) && typeof m.remote?.sha256 === 'string')
+    .map((m) => [m.id, m.remote!.sha256]));
 }
 /** 玩家窗口收到的世界也有自己的媒体表；不把这份索引换过来，贴图就会拿 mediaId 当存储名去找。 */
 export function applyMediaIndex(world: { media?: MediaMeta[] } | null) {
@@ -50,18 +62,37 @@ export function applyMediaIndex(world: { media?: MediaMeta[] } | null) {
   const list = Array.isArray(world?.media)
     ? world!.media.filter((m): m is MediaMeta =>
       !!m && typeof m.id === 'string' && m.id.length > 0 &&
-      typeof m.mime === 'string' && (m.key === undefined || typeof m.key === 'string'))
+      typeof m.mime === 'string' && (m.key === undefined || typeof m.key === 'string') &&
+      (m.remote === undefined || !!remoteUrlOfMeta(m)))
     : [];
   setMediaIndex(list);
 }
 /** 当前世界之外的一份额外索引（全局物件库自己的媒体），找 blob 时先看世界再看它。 */
 let extraKeyOf = new Map<string, string>();
+let extraRemoteOf = new Map<string, string>();
+let extraRemoteShaOf = new Map<string, string>();
 export function setGlobalMediaIndex(list: MediaMeta[]) {
   extraKeyOf = new Map(list.map((m) => [m.id, m.key ?? m.id]));
+  extraRemoteOf = new Map(list.filter((m) => remoteUrlOfMeta(m)).map((m) => [m.id, remoteUrlOfMeta(m)!]));
+  extraRemoteShaOf = new Map(list.filter((m) => remoteUrlOfMeta(m) && typeof m.remote?.sha256 === 'string')
+    .map((m) => [m.id, m.remote!.sha256]));
   mediaChanged();
 }
 /** 这个媒体 ID 存在哪：先查当前世界，再查全局库，最后按 ID 当老数据。 */
 export const storageKey = (id: string) => keyOf.get(id) ?? extraKeyOf.get(id) ?? id;
+/** 远程素材的不可变地址；没有就返回 null。本地有文件时调用方仍应先试本地。 */
+export const remoteUrlOf = (id: string) => remoteOf.get(id) ?? extraRemoteOf.get(id) ?? null;
+/** 远程素材的完整 SHA-256；没有就返回 null。 */
+export const remoteSha256Of = (id: string) => remoteShaOf.get(id) ?? extraRemoteShaOf.get(id) ?? null;
+/** 这条媒体是否可以由 CDN 直接提供（不向主持端要字节）。 */
+export const mediaIsRemote = (m: MediaMeta | null | undefined): boolean => !!m && !!remoteUrlOfMeta(m);
+/** 本地这份文件和远程条目是不是同一份内容（本地 key 是 v:<sha256 前 20 字节>）。 */
+export function localMatchesRemote(id: string): boolean {
+  const sha = remoteSha256Of(id)?.toLowerCase();
+  if (!sha) return false;
+  const key = storageKey(id).toLowerCase();
+  return /^v:[0-9a-f]{40}$/.test(key) && key.slice(2) === sha.slice(0, 40);
+}
 export const getBlob = (id: string) => getRaw(storageKey(id));
 
 /** 按内容算存储名：v: + SHA-256（同样的内容只存一份）。算不了哈希的环境就用随机名，照样不覆盖别的。 */
@@ -153,8 +184,8 @@ export async function blobUrl(id: string): Promise<string | null> {
 }
 const useMediaVersion = () => useSyncExternalStore((l) => { versionListeners.add(l); return () => versionListeners.delete(l); }, () => version);
 
-/** 有现成的 blob（玩家窗口收到的）就直接用，否则去本地存储里取。 */
-export function useBlobUrl(id: string | null | undefined, blob?: Blob) {
+/** 有现成的 blob（玩家窗口收到的）就直接用；否则先本地存储，再退到远程 CDN。 */
+export function useBlobUrl(id: string | null | undefined, blob?: Blob, remoteUrl?: string | null) {
   const [url, setUrl] = useState<string | null>(null);
   const v = useMediaVersion();
   useEffect(() => {
@@ -165,8 +196,19 @@ export function useBlobUrl(id: string | null | undefined, blob?: Blob) {
       setUrl(u);
       return () => { live = false; URL.revokeObjectURL(u); };
     }
-    if (id) blobUrl(id).then((u) => live && setUrl(u)).catch(() => live && setUrl(null));
+    const explicit = typeof remoteUrl === 'string' && remoteUrl ? remoteUrl : null;
+    const remote = explicit ?? (id ? remoteUrlOf(id) : null);
+    const preferRemote = !!remote && !!id && /^v:/i.test(storageKey(id)) && !localMatchesRemote(id);
+    if (id && !preferRemote) {
+      blobUrl(id).then((u) => {
+        if (!live) return;
+        if (u) setUrl(u);
+        else setUrl(remote);
+      }).catch(() => { if (live) setUrl(remote); });
+      return () => { live = false; };
+    }
+    if (remote) setUrl(remote);
     return () => { live = false; };
-  }, [id, id && storageKey(id), blob, v]);
+  }, [id, id && storageKey(id), id && remoteUrlOf(id), blob, remoteUrl, v]);
   return url;
 }

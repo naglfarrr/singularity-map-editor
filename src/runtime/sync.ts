@@ -348,7 +348,8 @@ export function send(body: SyncBody, to?: string) {
   const msg = (out: SyncBody): SyncMsg => ({ ...out, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN, ...(to ? { to } : {}) });
   if (body.type === 'world' || body.type === 'play' || body.type === 'stop' || body.type === 'clear') {
     if (body.type === 'play') {
-      broadcastAsset = { key: body.mediaId, mime: body.mime, size: 0 };
+      // 远程素材直接走 CDN，不占主持端的分块 allow。
+      broadcastAsset = body.url ? null : { key: body.mediaId, mime: body.mime, size: 0 };
       refreshPlayerAssets();
     } else if (body.type === 'stop' || body.type === 'clear') {
       broadcastAsset = null;
@@ -418,6 +419,8 @@ function setPlayerAssets(binding: string, w: World, allowBroadcast = false): voi
   const media = new Map<string, { mime: string; size: number }>();
   for (const m of w.media ?? []) {
     if (!m || typeof m.id !== 'string') continue;
+    // 远程素材由玩家直接从 CDN 拉；不放进主持端 allow 表，免得白占分块预算。
+    if (m.remote?.url) continue;
     const key = assetKeyOf(m);
     if (!key) continue;
     media.set(key, { mime: typeof m.mime === 'string' ? m.mime : 'application/octet-stream', size: typeof m.size === 'number' ? m.size : 0 });

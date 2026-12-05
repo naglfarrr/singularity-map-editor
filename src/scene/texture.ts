@@ -1,4 +1,4 @@
-import { getBlob, onMediaChanged, storageKey } from '../runtime/media';
+import { getBlob, localMatchesRemote, onMediaChanged, remoteUrlOf, storageKey } from '../runtime/media';
 import { onProjectReplaced } from '../core/store';
 
 // 贴图按媒体 ID 懒加载。世界 JSON 里只有 mediaId，真正的图片在浏览器 IndexedDB；
@@ -16,7 +16,10 @@ let generation = 0;
 export type TextureLoader = (mediaId: string) => Promise<Blob | null>;
 const defaultLoader: TextureLoader = async (mediaId) => (await getBlob(mediaId)) ?? null;
 
-const keyOf = (mediaId: string) => `${mediaId}@${storageKey(mediaId)}`;
+const keyOf = (mediaId: string) => {
+  const remote = remoteUrlOf(mediaId);
+  return remote ? `${mediaId}@r:${remote}` : `${mediaId}@${storageKey(mediaId)}`;
+};
 
 function notify() { revision++; for (const fn of listeners) fn(); }
 
@@ -46,42 +49,71 @@ function revokePending(key: string, url: string) {
 }
 
 async function load(key: string, mediaId: string, loader: TextureLoader, gen: number) {
+  let objectUrl: string | null = null;
+  let src: string | null = null;
+  const remote = remoteUrlOf(mediaId);
+  // 本地旧文件如果和远程快照的哈希对不上，就不能拿它冒充远程内容。
+  const preferRemote = !!remote && /^v:/i.test(storageKey(mediaId)) && !localMatchesRemote(mediaId);
   try {
-    const blob = await loader(mediaId);
+    const blob = preferRemote ? null : await loader(mediaId);
     if (gen !== generation) return;
-    if (!blob) { failed.add(key); pending.delete(key); return; }
-    const url = URL.createObjectURL(blob);
-    if (gen !== generation) { URL.revokeObjectURL(url); return; }
-    pendingUrls.set(key, url);
-    const img = new Image();
-    img.onload = () => {
-      if (gen !== generation) { revokePending(key, url); return; }
-      pendingUrls.delete(key);
-      images.delete(key);
-      images.set(key, img);
-      trimCache();
-      pending.delete(key);
-      URL.revokeObjectURL(url);
-      notify();
-    };
-    img.onerror = () => {
-      if (gen !== generation) { revokePending(key, url); return; }
-      pendingUrls.delete(key);
-      failed.add(key);
-      pending.delete(key);
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+    if (blob) {
+      objectUrl = URL.createObjectURL(blob);
+      src = objectUrl;
+    } else {
+      src = remote;
+    }
   } catch {
     if (gen !== generation) return;
+    src = remote;
+  }
+  if (!src) { failed.add(key); pending.delete(key); return; }
+
+  const isRemote = !objectUrl;
+  if (objectUrl) pendingUrls.set(key, objectUrl);
+
+  const finish = (img: HTMLImageElement) => {
+    if (gen !== generation) { if (objectUrl) revokePending(key, objectUrl); return; }
+    if (objectUrl) pendingUrls.delete(key);
+    images.delete(key);
+    images.set(key, img);
+    trimCache();
+    pending.delete(key);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    notify();
+  };
+  const fail = () => {
+    if (gen !== generation) { if (objectUrl) revokePending(key, objectUrl); return; }
+    if (objectUrl) pendingUrls.delete(key);
     failed.add(key);
     pending.delete(key);
-  }
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  };
+
+  const img = new Image();
+  if (isRemote) img.crossOrigin = 'anonymous';
+  img.onload = () => finish(img);
+  img.onerror = () => {
+    // CDN 没配 CORS 时 crossOrigin 会让整张图加载失败；退回普通加载，
+    // 至少能画出来（透明边自动裁剪会因为 canvas 被污染而退回整张图）。
+    if (gen !== generation) { if (objectUrl) revokePending(key, objectUrl); return; }
+    if (isRemote && img.crossOrigin === 'anonymous') {
+      const fallback = new Image();
+      fallback.onload = () => finish(fallback);
+      fallback.onerror = fail;
+      fallback.src = src!;
+      return;
+    }
+    fail();
+  };
+  img.src = src;
 }
 
 /** 这个媒体是否已经加载好；没加载就顺手发起一次。loader 只给测试用，生产走默认 getBlob。 */
 export function textureImage(mediaId: string, loader: TextureLoader = defaultLoader): HTMLImageElement | null {
-  if (!mediaId || typeof indexedDB === 'undefined' || typeof Image === 'undefined') return null;
+  if (!mediaId || typeof Image === 'undefined') return null;
+  // 本地媒体必须有 IndexedDB 才能读；远程媒体不需要。
+  if (typeof indexedDB === 'undefined' && !remoteUrlOf(mediaId)) return null;
   const key = keyOf(mediaId);
   const hit = images.get(key);
   if (hit) {

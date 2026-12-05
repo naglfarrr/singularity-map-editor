@@ -27,7 +27,7 @@ export type SyncBody =
   | { type: 'move'; dx: number; dy: number } // 玩家窗口→见证者：我要往这个方向走一格
   | { type: 'move-result'; ok: boolean; msg: string; kind?: TrialMoveSignal } // 见证者→玩家：这一走成没成/是转身还是确认
   | { type: 'clear' }
-  | { type: 'play'; mediaId: string; label: string; mime: string; blob?: Blob }
+  | { type: 'play'; mediaId: string; label: string; mime: string; blob?: Blob; url?: string }
   | { type: 'stop' }
   | { type: 'claim' } // 编辑器启动时：这个会话标识有人在用吗？
   | { type: 'taken' } // 回答：在用（复制标签页时会碰上），换一个

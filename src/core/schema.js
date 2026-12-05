@@ -959,6 +959,14 @@ export function checkWorld(w, migrated = false) {
       str(m.category, `media[${i}].category`);
       if (m.category.length > 120) fail(`media[${i}].category`, '最多 120 个字符');
     }
+    if (m.remote !== undefined) {
+      obj(m.remote, `media[${i}].remote`);
+      str(m.remote.url, `media[${i}].remote.url`);
+      if (!/^https?:\/\/[^\s]+$/i.test(m.remote.url) || m.remote.url.length > 2048) fail(`media[${i}].remote.url`, '应该是 http(s) 地址');
+      str(m.remote.sha256, `media[${i}].remote.sha256`);
+      if (!/^[0-9a-f]{64}$/i.test(m.remote.sha256)) fail(`media[${i}].remote.sha256`, '应该是 64 位 SHA-256');
+      if (m.remote.catalog !== undefined) str(m.remote.catalog, `media[${i}].remote.catalog`);
+    }
   });
   unique(w.media, 'media');
   // 成型的物件库：可选；有就查尺寸、分类、贴图形状。旧工程没有这一项。
@@ -1061,7 +1069,8 @@ export function checkWorld(w, migrated = false) {
   }
 }
 
-/** 工程里声明了、却没有对应文件的媒体（has(id) 判断文件在不在）。 */
+/** 工程里声明了、却没有对应文件的媒体（has(id) 判断文件在不在）。
+ *  远程素材不算缺：它本来就不在本地/工程包里，由 CDN 提供。 */
 export function missingMedia(w, has) {
-  return (w.media ?? []).filter((m) => !has(m.id));
+  return (w.media ?? []).filter((m) => !m.remote?.url && !has(m.id));
 }

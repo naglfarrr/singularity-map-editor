@@ -8,6 +8,9 @@ release-build/
 release/
 .DS_Store
 *.local
+.env
+.env.*
+!.env.example
 审查/*运行日志*.txt
 # 真实模组数据不进公开仓库（带团存档、密档、后台明文）
 私档/

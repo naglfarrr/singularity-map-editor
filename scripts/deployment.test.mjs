@@ -241,7 +241,7 @@ test('线上广播播放接线：播放走 retry，切回仅主持人先停广�
   const player = await readFile(join(root, 'src/components/PlayerView.tsx'), 'utf8');
   const actions = await readFile(join(root, 'src/runtime/actions.ts'), 'utf8');
   // 失败冷却里的再次 play 必须走 retry，否则普通 request 会被 15 秒冷却静默吃掉，永久载入中。
-  assert.match(player, /m\.type === 'play'[\s\S]{0,500}requestPlayMedia\(assets\.current, onlineNow, m\.mediaId, m\.blob\)/);
+  assert.match(player, /m\.type === 'play'[\s\S]{0,500}requestPlayMedia\(assets\.current, onlineNow, m\.mediaId, m\.blob, m\.url\)/);
   assert.match(player, /export function requestPlayMedia[\s\S]{0,200}receiver\.retry\(\[mediaId\]\)/);
   // stop/换媒体要取消在途请求：旧块/旧 fail 不能落到新一次播放上。
   assert.match(player, /m\.type === 'stop'[\s\S]{0,100}assets\.current\?\.cancel/);
@@ -249,7 +249,7 @@ test('线上广播播放接线：播放走 retry，切回仅主持人先停广�
   // 广播中切「▶ 仅主持人」先发 stop，allow 才会收走，玩家才停得下来。
   assert.match(actions, /!broadcast && previous\?\.broadcast[\s\S]{0,80}stopMedia\(\)/);
   // 本地读文件是异步的：读完切到线上时不能再把 Blob 发进 ws。
-  assert.match(actions, /!getUI\(\)\.trial && !isOnlineTransport\(\)/);
+  assert.match(actions, /seq !== playSeq[\s\S]{0,120}isOnlineTransport\(\)\) return/);
 });
 
 

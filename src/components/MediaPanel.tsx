@@ -115,8 +115,8 @@ export function mediaProgressText(progress?: MediaProgress): string {
   return `载入中… ${pct}%`;
 }
 
-export function MediaView({ mediaId, blob, mime, autoPlay, onEnded, progress }: { mediaId: string; blob?: Blob; mime: string; autoPlay: boolean; onEnded?: () => void; progress?: MediaProgress }) {
-  const url = useBlobUrl(mediaId, blob);
+export function MediaView({ mediaId, blob, url: remoteUrl, mime, autoPlay, onEnded, progress }: { mediaId: string; blob?: Blob; url?: string; mime: string; autoPlay: boolean; onEnded?: () => void; progress?: MediaProgress }) {
+  const url = useBlobUrl(mediaId, blob, remoteUrl);
   if (!url) return <div className="muted">{mediaProgressText(progress)}</div>;
   if (mime.startsWith('video')) return <video src={url} controls autoPlay={autoPlay} onEnded={onEnded} />;
   if (mime.startsWith('audio')) return <audio src={url} controls autoPlay={autoPlay} onEnded={onEnded} />;

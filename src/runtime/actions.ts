@@ -23,7 +23,7 @@ export { normalizeCategory } from '../core/util';
 import { CONN_LABEL, TIERS } from '../core/types';
 import { TIER_LABEL } from '../core/types';
 import { download, normalizeCategory, uid } from '../core/util';
-import { contentKey, delBlob, getRaw, listStored, mediaChanged, putBlobs, storageKey } from './media';
+import { contentKey, delBlob, getRaw, listStored, mediaChanged, putBlobs, remoteUrlOf, storageKey } from './media';
 import { appendToGlobal, getPrefabCatalog, replaceGlobalCatalog, replaceGlobalLook } from './prefabLib';
 import { buildLibraryZip, readLibraryZip } from './prefabFile';
 import { checkRoomObjects, checkWorld, repairDoorOpenStates, repairWorld } from '../core/schema.js';
@@ -1032,18 +1032,22 @@ export function playMedia(mediaId: string, label: string, broadcast: boolean) {
   if (!broadcast && previous?.broadcast && !getUI().trial) stopMedia();
   const seq = ++playSeq;
   const key = storageKey(mediaId); // 按开始播放那一刻的版本
+  const remote = remoteUrlOf(mediaId);
   const ctx = worldContext();
   const online = isOnlineTransport();
   setUI({ nowPlaying: { mediaId, label, broadcast } });
   if (broadcast && !getUI().trial) {
     if (online) {
-      // 线上只发元数据；玩家按内容 key 走 asset 分块，Blob 不进 relay。
-      send({ type: 'play', mediaId: key, label, mime: meta.mime });
+      // 线上只发元数据；远程素材直接给 CDN 地址，本地素材仍按内容 key 走 asset 分块。
+      if (remote) send({ type: 'play', mediaId, label, mime: meta.mime, url: remote });
+      else send({ type: 'play', mediaId: key, label, mime: meta.mime });
     } else {
       // 本地窗口文件也一起发过去：玩家窗口不一定能读到本地存储（例如双击 html 打开时）。
       getRaw(key).catch(() => undefined).then((blob) => {
         // 读文件途中切到线上：不能再把 Blob 发进 ws relay。
-        if (seq === playSeq && ctx === worldContext() && !getUI().trial && !isOnlineTransport()) send({ type: 'play', mediaId: key, label, mime: meta.mime, blob: blob && blob.type !== meta.mime ? new Blob([blob], { type: meta.mime }) : blob }); // 玩家窗口没有媒体表，直接给存储名
+        if (seq !== playSeq || ctx !== worldContext() || getUI().trial || isOnlineTransport()) return;
+        if (!blob && remote) send({ type: 'play', mediaId, label, mime: meta.mime, url: remote });
+        else send({ type: 'play', mediaId: key, label, mime: meta.mime, blob: blob && blob.type !== meta.mime ? new Blob([blob], { type: meta.mime }) : blob }); // 玩家窗口没有媒体表，直接给存储名
       });
     }
   }
@@ -1632,9 +1636,14 @@ async function buildProjectZip(allowMissing = false) {
   zip.file('world.json', JSON.stringify(w, null, 2));
   const missing: string[] = [];
   for (const m of w.media) {
-    const b = await readRaw(m.key ?? m.id);
+    let b: Blob | undefined;
+    // 远程-only 条目不必去碰 IndexedDB；有本地 key 的远程条目仍试着带进包。
+    if (m.key || !m.remote?.url) {
+      try { b = await readRaw(m.key ?? m.id); } catch { b = undefined; }
+    }
     if (b) zip.file(`media/${m.id}`, b);
-    else missing.push(m.name);
+    // 远程引用默认保留 URL，不要求本地有字节；本地有就顺手带进包，包更自包含。
+    else if (!m.remote?.url) missing.push(m.name);
   }
   if (missing.length && !allowMissing) throw new MissingMedia(`这几个媒体文件在浏览器里找不到：${missing.join('、')}`);
   return zip.generateAsync({ type: 'blob' });
@@ -1917,7 +1926,7 @@ async function importProject(file: File, ctx: string): Promise<boolean> {
     // 缺哪些文件，提交之前就算好（提交以后只做不会失败的事）
     const have = new Set(files.map((f) => f.id));
     const missing: string[] = [];
-    for (const m of w.media) if (!have.has(m.id) && !(await readRaw(m.key ?? m.id))) missing.push(m.name);
+    for (const m of w.media) if (!have.has(m.id) && !m.remote?.url && !(await readRaw(m.key ?? m.id))) missing.push(m.name);
     if (!(await commitImport(w, files, ctx))) return false;
     setUI({ mapId: w.maps[0].id, selection: null, views: {}, flowId: w.flows[0]?.id ?? null });
     toast(`已导入：${w.name}${missing.length ? `（缺 ${missing.length} 个媒体文件：${missing.join('、')}）` : ''}`);
@@ -2549,6 +2558,97 @@ export function addPrefabsToProject(prefabs: ObjectPrefab[], media: MediaMeta[])
     d.prefabs ??= [];
     d.prefabs.push(...prefabs);
   });
+}
+
+/** 远程媒体和本地媒体内容一样？本地 key 是 v:<sha256 前 20 字节>，远程是完整 sha256。 */
+function sameMediaContent(existing: MediaMeta, incoming: MediaMeta): boolean {
+  const sha = incoming.remote?.sha256?.toLowerCase();
+  if (!sha) return false;
+  return existing.remote?.sha256?.toLowerCase() === sha || existing.key?.toLowerCase() === `v:${sha.slice(0, 40)}`;
+}
+
+/** 同 id 但内容不同：给远程媒体换一个安全的新 id，避免把工程里已有的同名图顶掉。 */
+function uniqueMediaId(base: string, sha: string | undefined, used: Set<string>): string {
+  const stem = base.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48) || 'remote';
+  const suffix = sha ? sha.slice(0, 8) : uid();
+  const head = `${stem}_${suffix}`.slice(0, 58);
+  let id = head;
+  let n = 2;
+  while (used.has(id)) id = `${head}_${n++}`.slice(0, 64);
+  return id;
+}
+
+/** 把一个远程媒体落到某个媒体表里：复用同内容的旧 id，冲突才新建。 */
+function targetMediaId(existing: MediaMeta | undefined, incoming: MediaMeta, used: Set<string>): { id: string; add: boolean } {
+  if (!existing) { used.add(incoming.id); return { id: incoming.id, add: true }; }
+  if (sameMediaContent(existing, incoming)) return { id: existing.id, add: false };
+  const id = uniqueMediaId(incoming.id, incoming.remote?.sha256, used);
+  used.add(id);
+  return { id, add: true };
+}
+
+/** 克隆元件时把媒体引用换成落库后的 id；不认识的 id 原样保留。 */
+function remapPrefabMedia(p: ObjectPrefab, ids: Map<string, string>): ObjectPrefab {
+  const clone = structuredClone(p);
+  const remap = (id: string | undefined) => (id && ids.has(id) ? ids.get(id)! : id);
+  if (clone.texture) {
+    if (clone.texture.mediaId) clone.texture.mediaId = remap(clone.texture.mediaId)!;
+    if (clone.texture.frontMediaId) clone.texture.frontMediaId = remap(clone.texture.frontMediaId)!;
+  }
+  if (clone.shadow?.mediaId) clone.shadow.mediaId = remap(clone.shadow.mediaId)!;
+  return clone;
+}
+
+/** 只把远程媒体引用进本工程：不复制字节，world.media 里带 remote URL 即可。 */
+export function addRemoteMediaToProject(media: MediaMeta[]): number {
+  let added = 0;
+  update((d) => {
+    const used = new Set(d.media.map((x) => x.id));
+    for (const m of media) {
+      const target = targetMediaId(d.media.find((x) => x.id === m.id), m, used);
+      if (target.add) { d.media.push({ ...m, id: target.id }); added++; }
+    }
+  });
+  return added;
+}
+
+/** 把远程元件引用进本工程：克隆元件 id，媒体按内容复用/换 id；返回新元件 id，方便 UI 直接拿在手上。 */
+export function addRemotePrefabsToProject(prefabs: ObjectPrefab[], media: MediaMeta[]): string[] {
+  if (!prefabs.length) return [];
+  const ids: string[] = [];
+  update((d) => {
+    const used = new Set(d.media.map((x) => x.id));
+    const remap = new Map<string, string>();
+    for (const m of media) {
+      const target = targetMediaId(d.media.find((x) => x.id === m.id), m, used);
+      if (target.add) d.media.push({ ...m, id: target.id });
+      remap.set(m.id, target.id);
+    }
+    d.prefabs ??= [];
+    for (const p of prefabs) {
+      const clone = { ...remapPrefabMedia(p, remap), id: uid() };
+      d.prefabs.push(clone);
+      ids.push(clone.id);
+    }
+  });
+  return ids;
+}
+
+/** 把远程元件引用进全局库（跨工程）；同样只克隆元件 id，媒体保留远程引用。 */
+export function addRemotePrefabsToGlobal(prefabs: ObjectPrefab[], media: MediaMeta[]): string[] {
+  if (!prefabs.length) return [];
+  const cat = getPrefabCatalog();
+  const used = new Set(cat.media.map((x) => x.id));
+  const remap = new Map<string, string>();
+  const extra: MediaMeta[] = [];
+  for (const m of media) {
+    const target = targetMediaId(cat.media.find((x) => x.id === m.id), m, used);
+    if (target.add) extra.push({ ...m, id: target.id });
+    remap.set(m.id, target.id);
+  }
+  const clones = prefabs.map((p) => ({ ...remapPrefabMedia(p, remap), id: uid() }));
+  appendToGlobal(clones, extra);
+  return clones.map((p) => p.id);
 }
 
 /** 用地图上的这件物件覆盖元件的外观和尺寸（属性也一起）；已放下的实例不会跟着变。 */

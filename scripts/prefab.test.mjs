@@ -402,3 +402,27 @@ test('批量导入：zip 外层目录可识别去根，zip 名/弱目录做默�
   assert.equal(api.commonRootOf([fakeFile('家具/床.png'), fakeFile('杂物/箱.png')]), null);
   assert.equal(api.commonRootOf([fakeFile('床.png')]), null);
 });
+
+test('远程元件引用：同内容复用本地 id，不同内容自动换媒体 id', () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const w = api.emptyWorld();
+  w.media = [{ id: 'art-bed-top', name: '本地床', mime: 'image/png', size: 1, key: `v:${a.slice(0, 40)}` }];
+  api.replaceWorld(w);
+
+  const prefab = {
+    id: 'remote-bed', name: '床', w: 1, h: 1, height: 1, color: '#fff',
+    texture: { mediaId: 'art-bed-top' },
+  };
+  const same = { id: 'art-bed-top', name: '远程床', mime: 'image/webp', size: 1, remote: { url: 'https://cdn.example/a.webp', sha256: a } };
+  const ids = api.addRemotePrefabsToProject([prefab], [same]);
+  assert.equal(ids.length, 1);
+  assert.equal(api.getWorld().prefabs.find((p) => p.id === ids[0]).texture.mediaId, 'art-bed-top');
+  assert.equal(api.getWorld().media.length, 1, '同内容不重复存媒体');
+
+  const diff = { id: 'art-bed-top', name: '远程床 B', mime: 'image/webp', size: 1, remote: { url: 'https://cdn.example/b.webp', sha256: b } };
+  const ids2 = api.addRemotePrefabsToProject([{ ...prefab, id: 'remote-bed-2' }], [diff]);
+  const p2 = api.getWorld().prefabs.find((p) => p.id === ids2[0]);
+  assert.notEqual(p2.texture.mediaId, 'art-bed-top', '不同内容不能覆盖本地同名图');
+  const added = api.getWorld().media.find((m) => m.id === p2.texture.mediaId);
+  assert.equal(added.remote.sha256, b);
+});
