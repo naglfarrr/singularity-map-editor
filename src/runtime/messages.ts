@@ -1,5 +1,5 @@
 // 主持端 ↔ 玩家端的业务消息形状。传输层只搬它，不解释它。
-import type { CodeRequest, PendingJudgment, PlayerLedger, World, Focus, SkillCast, PublicSkill, Token } from '../core/types';
+import type { CodeRequest, DiceRecord, DiceRequest, PendingJudgment, PlayerLedger, World, Focus, SkillCast, PublicSkill, PublicSquadCard, Token } from '../core/types';
 
 export type TrialMoveSignal = 'turn' | 'move' | 'prompt' | 'failed';
 
@@ -26,7 +26,7 @@ export type SpectateInfo = {
 };
 
 export type SyncBody =
-  | { type: 'world'; world: World; focus?: Focus | null; cast?: SkillCast | null; you?: string; skills?: PublicSkill[]; pathway?: string | null; avatar?: string | null; ledger?: PlayerLedger; spectate?: SpectateInfo }
+  | { type: 'world'; world: World; focus?: Focus | null; cast?: SkillCast | null; you?: string; skills?: PublicSkill[]; squad?: PublicSquadCard[]; pathway?: string | null; avatar?: string | null; ledger?: PlayerLedger; spectate?: SpectateInfo }
   | { type: 'world-patch'; moves: MoveToken[] } // 主持端→已收到完整 world 的玩家：只改棋子位置/朝向，迷雾稍后由完整 world 补齐
   | { type: 'spectate'; pcId: string } // 观众→主持：切换跟随角色
   | { type: 'skill-decision'; castId: string; ok: boolean } // 玩家窗口回传：同不同意发动
@@ -37,6 +37,8 @@ export type SyncBody =
   | { type: 'code-submit'; id: string; code: string } // 玩家窗口→见证者：这次输入的密码
   | { type: 'code-result'; id: string; text?: string } // 见证者→玩家：反馈（口头时可空，只为收掉输入框）
   | { type: 'judge-roll'; id: string; title: string; sides: number; value: number; values?: number[]; tens: number | null; units: number | null; material: string; seed: number; rollId: string } // 玩家掷完回传；value 是采信的那颗，优势/劣势时 values 带两颗
+  | { type: 'dice-request'; requestId: string; request: DiceRequest } // 玩家→主持：我要掷自由骰/做属性检定，主持端算
+  | { type: 'dice-result'; record: DiceRecord } // 主持→全队：公开骰点结果
   | { type: 'say'; text: string; targetTokenId: string | null } // 玩家窗口→见证者：玩家说了什么
   | { type: 'move'; dx: number; dy: number; id?: string } // 玩家窗口→见证者：我要往这个方向走一格；id 用来丢过期回执
   | { type: 'move-result'; ok: boolean; msg: string; kind?: TrialMoveSignal; id?: string; token?: MoveToken } // 见证者→玩家：这一走成没成/是转身还是确认；token 是执行后的位置

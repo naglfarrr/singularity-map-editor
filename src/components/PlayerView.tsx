@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { listenAsPlayer, playerDiceMode, reportJudgmentRoll, send, type SyncMsg } from '../runtime/sync';
 import { ensureOnlinePlayer, onlinePlayerInfo, onOnlinePlayerClosed } from '../runtime/onlineRoom';
-import type { CodeRequest, CombatNotice, Focus, PendingJudgment, PlayerLedger, PublicSkill, SkillCast, Utterance, World } from '../core/types';
+import type { CodeRequest, CombatNotice, DiceRecord, Focus, PendingJudgment, PlayerLedger, PublicSkill, PublicSquadCard, SkillCast, Utterance, World } from '../core/types';
 import { TIER_LABEL } from '../core/types';
 import { MapCanvas } from './MapCanvas';
 import { PlayerLedgerPanel } from './PlayerLedgerPanel';
@@ -15,6 +15,9 @@ import { groupPublicSkills } from '../core/skillTree';
 import { damageLanded, damageLost } from '../runtime/trial';
 import type { MoveToken } from '../runtime/messages';
 import { applyMoveTokens } from '../runtime/worldPatch';
+import { uid } from '../core/util';
+import { SquadPanel } from './SquadPanel';
+import { DicePanel } from './DicePanel';
 
 /** 方向键/WASD → 四向一步。线上自由移动不在这里做斜走。 */
 const MOVE_KEYS: Record<string, [number, number]> = {
@@ -74,6 +77,8 @@ export function PlayerView() {
   const [pathway, setPathway] = useState<string | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [ledger, setLedger] = useState<PlayerLedger | null>(null);
+  const [squad, setSquad] = useState<PublicSquadCard[]>([]);
+  const [diceRecords, setDiceRecords] = useState<DiceRecord[]>([]);
   const skillTree = groupPublicSkills(skills);
   /** 技能发动中：玩家只能看，不能动。 */
   const held = focus?.kind === 'skill';
@@ -156,7 +161,7 @@ export function PlayerView() {
   /** 掷过的骰子。优势/劣势要两颗，所以这里是个数组。 */
   const [rolled, setRolled] = useState<{ sides: number; rolls: DiceTrayRecord[]; taken: number } | null>(null);
   /** 底部抽屉：一次只开一个。 */
-  const [drawer, setDrawer] = useState<'clues' | 'skills' | 'notes' | 'talk' | 'ledger' | null>(null);
+  const [drawer, setDrawer] = useState<'clues' | 'skills' | 'notes' | 'talk' | 'ledger' | 'squad' | 'dice' | null>(null);
   /** 线上房间：连上了等主持人推地图；连不上就把原因显示出来。 */
   const [online, setOnline] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -210,6 +215,8 @@ export function PlayerView() {
         setCast(m.cast ?? null);
         setYou(m.you ?? null);
         setSkills(m.skills ?? []);
+        setSquad(m.squad ?? []);
+        setDiceRecords(m.world.diceRecords ?? []);
         setPathway(m.pathway ?? null);
         setAvatar(m.avatar ?? null);
         setLedger(m.ledger ?? null);
@@ -231,7 +238,10 @@ export function PlayerView() {
         setCodeRequest((cur) => cur?.id === m.id ? null : cur);
         if (m.text) setCodeFeedback(m.text);
       }
-      else if (m.type === 'clear') { assets.current?.reset(); applyMediaIndex(null); setWorld(null); setMedia(null); setFocus(null); setCast(null); setPending(null); setRolled(null); setCodeRequest(null); setCodeSent(false); setCodeText(''); setCodeFeedback(null); setLedger(null); }
+      else if (m.type === 'dice-result') {
+        setDiceRecords((cur) => [m.record, ...cur.filter((r) => r.id !== m.record.id)].slice(0, 50));
+      }
+      else if (m.type === 'clear') { assets.current?.reset(); applyMediaIndex(null); setWorld(null); setMedia(null); setFocus(null); setCast(null); setPending(null); setRolled(null); setCodeRequest(null); setCodeSent(false); setCodeText(''); setCodeFeedback(null); setLedger(null); setSquad([]); setDiceRecords([]); }
       else if (m.type === 'move-result') {
         const waiting = pendingMoveRef.current;
         if (waiting && m.id && m.id !== waiting.id) return; // 过期回执：别拿旧位置盖掉新的
@@ -431,6 +441,12 @@ export function PlayerView() {
         <button className={`player-dock-btn ${drawer === 'skills' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'skills' ? null : 'skills')} title="技能">
           <span className="player-dock-icon">◇</span>{skills.length > 0 && <span className="player-dock-badge">{skills.length}</span>}
         </button>
+        <button className={`player-dock-btn ${drawer === 'squad' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'squad' ? null : 'squad')} title="小队与角色详情">
+          <span className="player-dock-icon">◉</span>{squad.length > 0 && <span className="player-dock-badge">{squad.length}</span>}
+        </button>
+        <button className={`player-dock-btn ${drawer === 'dice' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'dice' ? null : 'dice')} title="掷骰与检定">
+          <span className="player-dock-icon">⚄</span>{diceRecords.length > 0 && <span className="player-dock-badge">{diceRecords.length}</span>}
+        </button>
         <button className={`player-dock-btn ${drawer === 'ledger' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'ledger' ? null : 'ledger')} title="我的角色 / 小队账本">
           <span className="player-dock-icon">◎</span>{activeTraumaCount > 0 && <span className="player-dock-badge">{activeTraumaCount}</span>}
         </button>
@@ -445,7 +461,7 @@ export function PlayerView() {
       {drawer && (
         <aside className={`player-drawer ${drawer}`}>
           <div className="player-drawer-head">
-            <b>{drawer === 'clues' ? '线索' : drawer === 'skills' ? '我的技能' : drawer === 'talk' ? '说话' : drawer === 'ledger' ? '我的角色' : '我的笔记'}</b>
+            <b>{drawer === 'clues' ? '线索' : drawer === 'skills' ? '我的技能' : drawer === 'talk' ? '说话' : drawer === 'ledger' ? '我的角色' : drawer === 'squad' ? '小队与角色详情' : drawer === 'dice' ? '掷骰与检定' : '我的笔记'}</b>
             {drawer === 'skills' && (
               <span className="muted player-skill-me">当前途径：{pathway ?? '—'} · ME {me?.me ?? '—'}{me?.meMax !== undefined ? ` / ${me.meMax}` : ''}</span>
             )}
@@ -488,6 +504,21 @@ export function PlayerView() {
                   ))}
                 </div>
               )))}
+            {drawer === 'squad' && (squad.length === 0
+              ? <div className="muted">还没拿到队伍资料。</div>
+              : <SquadPanel cards={squad} ownId={you} />)}
+            {drawer === 'dice' && (() => {
+              const own = squad.find((c) => c.id === you);
+              if (!own) return <div className="muted">还没拿到你的角色卡。</div>;
+              return <DicePanel
+                mode="player"
+                cards={[own]}
+                selectedActorId={own.id}
+                scale={world?.diceScale ?? 20}
+                records={diceRecords}
+                onRequest={(request) => send({ type: 'dice-request', requestId: uid(), request: { ...request, actorPcId: you } })}
+              />;
+            })()}
             {drawer === 'talk' && <>
               <div className="player-talk-log">
                 {says.length === 0 && <div className="muted">还没说过话。想干什么就直说——「我去跟这家伙评评理」也算。</div>}

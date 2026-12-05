@@ -168,6 +168,20 @@ test('发给玩家窗口的技能只有公开字段', () => {
   assert.ok(!('check' in mine[0]) && !('actionId' in mine[0]));
 });
 
+test('导入快照优先：本地库里没有的技能也保留全文', () => {
+  const out = api.publicSkillsOf({
+    skills: ['skill-a', '999-不存在'],
+    skillCards: [{
+      id: 'skill-a', name: '主站技能', pathway: '收尸人', group: '医疗·调养', sequence: 9,
+      desc: '旧字段兜底', me: 1, range: '自身', target: '自己', duration: '一个场景',
+    }],
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].name, '主站技能');
+  assert.equal(out[0].range, '自身');
+  assert.equal(out[0].target, '自己');
+});
+
 test('发动就扣 ME；换途径多扣 1 点，取消退回', () => {
   fixture();
   api.update((d) => { const pc = d.party[0]; pc.me = 10; pc.meMax = 10; pc.pathway = '游戏鉴赏家'; });

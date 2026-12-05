@@ -5,7 +5,7 @@ import { hostOriginForPlayer, playerWindowOrigin, messageTarget, sameOrigin } fr
 import { isSyncMsg, type SyncMsg } from './messages';
 import type { Transport, TransportMessageMeta, TransportRole } from './transport';
 
-const CROSS_ORIGIN_FROM_PLAYER = new Set(['hello', 'judge-roll', 'say', 'move', 'code-submit', 'skill-decision']);
+const CROSS_ORIGIN_FROM_PLAYER = new Set(['hello', 'judge-roll', 'say', 'move', 'code-submit', 'skill-decision', 'dice-request']);
 
 class LocalTransport implements Transport {
   readonly role: TransportRole;

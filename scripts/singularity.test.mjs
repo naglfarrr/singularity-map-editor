@@ -125,6 +125,61 @@ test('角色映射：六维、HP/ME、技能、余额、创伤和主站来源', 
   assert.equal(pc.sex, '女');
 });
 
+test('导入快照：技能全文、背景故事、生活技能、等级和角色版本一起进 PC', () => {
+  configure();
+  const card = {
+    ...CARD,
+    version: 9,
+    story: '他在雾里醒来，只记得自己的名字。',
+    level: 3,
+    avatarGuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    lifeSkill: { title: '缝补', description: '能把破口缝好。', effects: { note: '可公开' } },
+    skills: [{
+      id: 'skill-a', name: '冥想', orientation: '医疗·调养', tags: ['调养'],
+      summary: '静坐收敛心神。', detail: '把杂念清出去，恢复类的入口。', judge: '意志',
+      meCost: '1', range: '自身', target: '自己', delay: '无', duration: '一个场景',
+      enhancement: '可延长。', actions: ['深呼吸'], comment: '内部备注', effects: { automation: true },
+    }],
+  };
+  const pc = api.mapRemoteCard({ card, credits: CREDITS, traumas: TRAUMAS }, '#abc', 1234);
+  assert.equal(pc.source.version, 9);
+  assert.equal(pc.story, card.story);
+  assert.equal(pc.level, 3);
+  assert.equal(pc.lifeSkill.title, '缝补');
+  assert.equal(pc.skillCards.length, 1);
+  assert.equal(pc.skillCards[0].name, '冥想');
+  assert.equal(pc.skillCards[0].range, '自身');
+  assert.equal(pc.skillCards[0].target, '自己');
+  assert.equal(pc.skillCards[0].comment, '内部备注');
+  assert.deepEqual(pc.skillCards[0].effects, { automation: true });
+});
+
+test('导入角色时先拉完整详情，再取余额/创伤', async () => {
+  configure();
+  routes = [
+    { method: 'GET', path: `/api/gm/characters/${CARD.id}/import`, body: { ...CARD, story: '背景', skills: [{ id: 'skill-a', name: '冥想', summary: '说明' }] } },
+    { method: 'GET', path: `/api/gm/characters/${CARD.id}/credits`, body: CREDITS },
+    { method: 'GET', path: `/api/gm/characters/${CARD.id}/traumas`, body: TRAUMAS },
+  ];
+  const bundle = await api.getCharacterBundle(CARD, 'gm');
+  assert.equal(bundle.card.story, '背景');
+  assert.equal(bundle.card.skills[0].name, '冥想');
+  assert.ok(calls.some((c) => c.path.endsWith('/import')));
+});
+
+test('GM 详情接口没有 /import 时退回单角色详情，旧主站也能导入', async () => {
+  configure();
+  routes = [
+    { method: 'GET', path: `/api/gm/characters/${CARD.id}`, body: { ...CARD, story: '旧版背景' } },
+    { method: 'GET', path: `/api/gm/characters/${CARD.id}/credits`, body: CREDITS },
+    { method: 'GET', path: `/api/gm/characters/${CARD.id}/traumas`, body: TRAUMAS },
+  ];
+  const bundle = await api.getCharacterBundle(CARD, 'gm');
+  assert.equal(bundle.card.story, '旧版背景');
+  assert.ok(calls.some((c) => c.path.endsWith('/import')));
+  assert.ok(calls.some((c) => c.path.endsWith(`/characters/${CARD.id}`)));
+});
+
 test('O-000：按 code 找 moduleId，建场次并逐个绑定玩家/角色', async () => {
   configure();
   routes = [

@@ -1,10 +1,10 @@
 import { playerWindowBase, isPlayerEntry } from '../core/deployment';
-import type { World } from '../core/types';
+import type { DiceRecord, DiceRequest, PublicSquadCard, World } from '../core/types';
 import { say, utterancesFor } from '../rules/dialogue';
 import { currentPathwayOf, publicSkillsOf } from '../rules/skills';
 import { playerLedgerOf } from '../rules/playerLedger';
 import { getRealWorld, getWorld, getUI, setUI, saveNow, worldContext, toast } from '../core/store';
-import { statusBlocksAction } from '../rules/combat';
+import { hpOf, statusBlocksAction } from '../rules/combat';
 import { SESSION, rand, renewSession } from '../core/session';
 import { createLocalTransport } from './transportLocal';
 import { createSwitchTransport, type Transport } from './transport';
@@ -22,6 +22,7 @@ import {
 } from './hostSession';
 export { playerWorld, playerMap, playerDiceMode, pcIdForBinding };
 import { onProjectReplaced, projectContext } from '../core/store';
+import { hostDice as settleDice } from './dice';
 
 // 主持人窗口 ↔ 玩家窗口。线上入口还没接，现在本地窗口走 LocalTransport。
 // world / 播放只经 Transport 发给已绑定窗口；广播只传会话占用与存活，不传 world、角色或绑定凭据。
@@ -29,6 +30,42 @@ import { onProjectReplaced, projectContext } from '../core/store';
 export { SESSION };
 const INST = rand(); // 这个页面实例（刷新就是新的实例，但会话标识不变）
 const BORN = Date.now();
+const pack = (body: SyncBody, to?: string): SyncMsg => ({
+  ...body, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN, ...(to ? { to } : {}),
+});
+
+/**
+ * 玩家端能看到的公共小队卡。
+ *
+ * 只取旧房间允许队员互看的字段：姓名/头像/途径/等级/HP/ME/六维/技能/生活技能/背景。
+ * 信用点、创伤流水不在这里下发；技能里的 `comment/effects` 随快照带过去，只是默认 UI 不展示。
+ */
+export function publicSquadOf(w: World): PublicSquadCard[] {
+  return w.party.map((pc) => {
+    const hp = hpOf(pc);
+    return {
+      id: pc.id,
+      name: pc.name,
+      avatar: pc.avatar,
+      color: pc.color,
+      tags: pc.tags,
+      pathway: currentPathwayOf(pc) ?? pc.pathway ?? undefined,
+      sequence: pc.tags[1],
+      level: pc.level,
+      hp: hp.hp,
+      hpMax: hp.max,
+      me: pc.me,
+      meMax: pc.meMax,
+      attributes: pc.attributes ? { ...pc.attributes } : undefined,
+      skills: publicSkillsOf(pc),
+      lifeSkill: pc.lifeSkill
+        ? { title: pc.lifeSkill.title, description: pc.lifeSkill.description, effects: pc.lifeSkill.effects }
+        : undefined,
+      story: pc.story,
+      dead: pc.dead,
+    };
+  });
+}
 const transport = createSwitchTransport(createLocalTransport(isPlayerEntry() ? 'player' : 'host'));
 
 // 每个玩家窗口只允许拉它自己那份 world 里用到的媒体存储名；请求别的一律 forbidden。
@@ -42,6 +79,10 @@ const projectedTokens = new Map<string, { viewId: string | undefined; ids: Set<s
 const MOVE_RATE_MAX = 12;
 const MOVE_RATE_WINDOW_MS = 1000;
 const moveRates = new Map<string, { windowStart: number; count: number }>();
+/** 玩家掷骰请求也限速：主持端算骰子，但没必要接无限连点。 */
+const DICE_RATE_MAX = 10;
+const DICE_RATE_WINDOW_MS = 1000;
+const diceRates = new Map<string, { windowStart: number; count: number }>();
 /** 移动补丁发完后，定期补一份完整 world，把迷雾、记忆、其他角色和线索补齐。 */
 const MOVE_SETTLE_MS = 200;
 /** 正在广播的媒体；只在这个 binding 的 world 之外额外允许这一个 key。 */
@@ -277,6 +318,7 @@ export function resetPlayerBindings(): void {
   clearPlayerBindings();
   projectedTokens.clear();
   moveRates.clear();
+  diceRates.clear();
   lastBroadcastWorld = null;
   assetBindingNames.clear();
   broadcastAsset = null;
@@ -294,6 +336,7 @@ export function registerOnlinePlayer(binding: string, pcId: string, spectator = 
   if (spectator) bindSpectator(binding, pcId); else bindPlayer(binding, pcId);
   projectedTokens.delete(binding);
   moveRates.delete(binding);
+  diceRates.delete(binding);
   assetAllow.delete(binding); clearAssetRequestQueues(binding);
   assetSessions.set(binding, AssetSession.fresh());
   assetRequestLog.delete(binding); assetFlows.delete(binding);
@@ -354,6 +397,7 @@ onProjectReplaced(() => {
   resetBroadcastWorld();
   projectedTokens.clear();
   moveRates.clear();
+  diceRates.clear();
   setUI({ pendingJudgment: null, judgmentResult: null, pendingCode: null, liveMove: { enabled: false, paused: [] } });
   for (const binding of playerBindingKeys()) {
     transport.sendToPeer(binding, { type: 'clear', __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN });
@@ -371,7 +415,7 @@ export function send(body: SyncBody, to?: string) {
   }
   // 试玩期间不推新的播放；stop 仍要放行，否则试玩开始前延迟的 stop 会被拦，玩家停不下来。
   if (body.type === 'play' && getUI().trial) return;
-  const msg = (out: SyncBody): SyncMsg => ({ ...out, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN, ...(to ? { to } : {}) });
+  const msg = (out: SyncBody): SyncMsg => pack(out, to);
   if (body.type === 'world' || body.type === 'play' || body.type === 'stop' || body.type === 'clear') {
     if (body.type === 'world') lastBroadcastWorld = body.world;
     if (body.type === 'play') {
@@ -417,9 +461,11 @@ export function send(body: SyncBody, to?: string) {
         } else {
           const pw = { ...projected, pendingJudgment: pendingForPlayer(p.pcId, p.trialContext), pendingCode: codeForPlayer(p.pcId), combatNotice: combatNoticeFor(p.pcId), utterances: utterancesFor(p.pcId), trialFlags: trialFlagsFor(p.pcId), moveFlags: p.trialContext ? null : liveMoveFlagsFor(p.pcId) } as World;
           setPlayerAssets(binding, pw, !p.trialContext);
-          out = { type: 'world', world: pw, focus: getUI().focus ?? null, cast: getUI().cast ?? null, you: p.pcId, skills: publicSkillsOf(w.party.find((pc) => pc.id === p.pcId)?.skills ?? []),
-            pathway: currentPathwayOf(w.party.find((pc) => pc.id === p.pcId) ?? { skills: [] }),
-            avatar: w.party.find((pc) => pc.id === p.pcId)?.avatar ?? null,
+          const ownPc = w.party.find((pc) => pc.id === p.pcId);
+          out = { type: 'world', world: pw, focus: getUI().focus ?? null, cast: getUI().cast ?? null, you: p.pcId, skills: publicSkillsOf(ownPc ?? { skills: [] }),
+            squad: p.trialContext ? undefined : publicSquadOf(w),
+            pathway: currentPathwayOf(ownPc ?? { skills: [] }),
+            avatar: ownPc?.avatar ?? null,
             ...(privateView ? { ledger: playerLedgerOf(w, p.pcId) } : {}) };
         }
       } else out = body;
@@ -449,7 +495,7 @@ export function send(body: SyncBody, to?: string) {
     return;
   }
   // 玩家端回传判定的掷骰结果：直接回给打开它的那个主持人窗口。
-  if (body.type === 'judge-roll' || body.type === 'say' || body.type === 'move' || body.type === 'code-submit' || body.type === 'skill-decision' || body.type === 'spectate') {
+  if (body.type === 'judge-roll' || body.type === 'say' || body.type === 'move' || body.type === 'code-submit' || body.type === 'skill-decision' || body.type === 'spectate' || body.type === 'dice-request') {
     transport.sendToHost(out);
     return;
   }
@@ -500,6 +546,7 @@ function dropPlayerAssets(binding: string): void {
   clearAssetRequestQueues(binding);
   projectedTokens.delete(binding);
   moveRates.delete(binding);
+  diceRates.delete(binding);
   assetAllow.delete(binding); assetSessions.delete(binding); assetRequestLog.delete(binding); assetFlows.delete(binding); assetBindingNames.delete(binding); stopAssetRateTickIfIdle(); refreshAssetTransferStats();
 }
 
@@ -797,6 +844,7 @@ export function setLivePlayerPaused(pcId: string, paused: boolean): void {
 /** 关房/换工程时把正式移动权限收干净，别把上一场的开关带到下一场。 */
 export function resetLiveMove(): void {
   moveRates.clear();
+  diceRates.clear();
   setUI({ liveMove: { enabled: false, paused: [] } });
 }
 
@@ -821,6 +869,19 @@ function allowMove(binding: string): boolean {
     return true;
   }
   if (cur.count >= MOVE_RATE_MAX) return false;
+  cur.count++;
+  return true;
+}
+
+/** 每个绑定每秒最多 10 次掷骰请求；正常点击远远用不到。 */
+function allowDice(binding: string): boolean {
+  const now = Date.now();
+  const cur = diceRates.get(binding);
+  if (!cur || now - cur.windowStart >= DICE_RATE_WINDOW_MS) {
+    diceRates.set(binding, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (cur.count >= DICE_RATE_MAX) return false;
   cur.count++;
   return true;
 }
@@ -858,6 +919,34 @@ export function onMove(m: Extract<SyncMsg, { type: 'move' }>, ref: PeerRef): voi
   if (!liveMoveHandler) return replyMove(binding, false, '移动功能还没加载', 'failed', { id });
   const outcome = liveMoveHandler(entry.pcId, m.dx, m.dy);
   replyMove(binding, outcome.ok, outcome.msg, outcome.kind, { id, token: outcome.token });
+}
+
+/** 公开骰点：广播给正式玩家窗口；观众和试玩窗口不掺和。 */
+export function broadcastDiceRecord(record: DiceRecord): void {
+  for (const [binding, entry] of playerEntries()) {
+    if (isSpectatorBinding(entry) || entry.trialContext || !sameContextWindow(entry)) continue;
+    if (!transport.hasPeer(binding)) continue;
+    transport.sendToPeer(binding, pack({ type: 'dice-result', record }));
+  }
+}
+
+/** GM 在本机掷：主持端算，然后广播。 */
+export function rollAsHost(request: DiceRequest): DiceRecord | null {
+  const record = settleDice(request, 'gm');
+  if (record) broadcastDiceRecord(record);
+  return record;
+}
+
+/** 玩家点「掷骰/检定」：只允许结算自己的绑定角色，骰点由主持端生成。 */
+export function onDiceRequest(m: Extract<SyncBody, { type: 'dice-request' }>, ref: PeerRef): void {
+  const binding = bindingOf(ref);
+  if (!binding) return;
+  const entry = playerEntry(binding);
+  if (!entry || isSpectatorBinding(entry) || entry.trialContext) return;
+  if (!m.request || typeof m.request !== 'object') return;
+  if (!allowDice(binding)) return;
+  const record = settleDice(m.request, 'player', entry.pcId);
+  if (record) broadcastDiceRecord(record);
 }
 
 export function onJudgeRoll(m: Extract<SyncMsg, { type: 'judge-roll' }>, ref: PeerRef): void {
@@ -955,7 +1044,8 @@ export function listenAsEditor(onHello: () => void) {
     // 不排除它就会命中这个分支去 renewSession()，所有玩家窗口会永久掉线。
     const playerAsset = m.type === 'asset-request' || m.type === 'asset-cancel';
     if (!playerAsset && m.type !== 'hello' && m.type !== 'judge-roll' && m.type !== 'say' && m.type !== 'move'
-      && m.type !== 'code-submit' && m.type !== 'skill-decision' && m.type !== 'spectate' && m.from === SESSION && m.inst !== INST) {
+      && m.type !== 'code-submit' && m.type !== 'skill-decision' && m.type !== 'spectate' && m.type !== 'dice-request'
+      && m.from === SESSION && m.inst !== INST) {
       const iAmNewer = m.born < BORN || (m.born === BORN && m.inst < INST);
       if (iAmNewer) renewSession();
       else { send({ type: 'taken' }); onHello(); saveNow(); } // 我是原来那个：叫对方换号，重推一次世界（万一玩家窗口刚才收到了对方的），并重存一次自己的槽（万一对方存进来过）
@@ -963,6 +1053,7 @@ export function listenAsEditor(onHello: () => void) {
     }
     if (m.type === 'claim' || m.type === 'taken' || m.type === 'alive') return;
     if (m.type === 'judge-roll') { onJudgeRoll(m, meta.from ?? meta.source); return; }
+    if (m.type === 'dice-request') { onDiceRequest(m, meta.from ?? meta.source); return; }
     if (m.type === 'spectate') { onSpectate(m, meta.from ?? meta.source); return; }
     if (m.type === 'code-submit') { onCodeSubmit(m, meta.from ?? meta.source); return; }
     if (m.type === 'say') { onSay(m, meta.from ?? meta.source); return; }

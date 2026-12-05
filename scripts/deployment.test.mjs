@@ -221,8 +221,8 @@ test('玩家窗口回传的消息（掷骰、说话、走一格）都送到见�
   // 走 opener 直发，不走广播
   assert.match(src, /body\.type === 'judge-roll' \|\| body\.type === 'say'[\s\S]{0,160}transport\.sendToHost/);
   // 两道守卫都要放行这三种
-  assert.match(local, /CROSS_ORIGIN_FROM_PLAYER = new Set\(\['hello', 'judge-roll', 'say', 'move', 'code-submit', 'skill-decision'\]\)/);
-  assert.match(src, /m\.type !== 'say' && m\.type !== 'move'[\s\S]{0,120}m\.from === SESSION/);
+  assert.match(local, /CROSS_ORIGIN_FROM_PLAYER = new Set\(\['hello', 'judge-roll', 'say', 'move', 'code-submit', 'skill-decision', 'dice-request'\]\)/);
+  assert.match(src, /m\.type !== 'say' && m\.type !== 'move'[\s\S]{0,300}m\.from === SESSION/);
   // 玩家点「同意/不同意」也要放行，否则同源部署下会被当成复制出来的编辑器标签页，触发换号把玩家窗口踢下线。
   assert.match(src, /m\.type !== 'skill-decision'/);
   // 主持人这边要能收，并且用绑定信息认人，不信玩家自报
@@ -234,6 +234,15 @@ test('玩家窗口回传的消息（掷骰、说话、走一格）都送到见�
   const judge = src.split('export function onJudgeRoll')[1].split('export function reportJudgmentRoll')[0];
   assert.match(judge, /const binding = bindingOf\(ref\)/);
   assert.match(judge, /entry\.pcId !== p\.subjectId/);
+  // 属性检定同样按绑定角色认人，主持端生成骰点。
+  const dice = src.split('export function onDiceRequest')[1].split('export function onJudgeRoll')[0];
+  assert.match(dice, /const binding = bindingOf\(ref\)/);
+  assert.match(dice, /settleDice\(m\.request, 'player', entry\.pcId\)/);
+  // 公共小队卡不带账本；只带旧房间能互看的资料。
+  const squad = src.split('export function publicSquadOf')[1].split('const transport')[0];
+  assert.doesNotMatch(squad, /credits|traumas|ledgerVersion/);
+  assert.match(squad, /story: pc\.story/);
+  assert.match(squad, /skills: publicSkillsOf\(pc\)/);
 });
 
 
@@ -268,8 +277,8 @@ test('asset 账本随连接换代：reset/换工程清空，register 换新账�
   // 同一个 requestId 在途时不能再开一条，否则旧 serve 会串到新账上。
   assert.match(sync, /session\.get\(m\.requestId\) > 0[\s\S]{0,120}rejectAssetRequest/);
   // 生产接线：reject 和 beginAssetServe 都要把 binding 传给调度器，否则所有玩家挤在一条钟上。
-  assert.match(sync, /rejectAssetRequest[\s\S]{0,400}meta: \(\) => undefined,\n    binding,/);
-  assert.match(sync, /beginAssetServe[\s\S]{0,900}void serveAssetRequest\(m, \{\n    binding,/);
+  assert.match(sync, /rejectAssetRequest[\s\S]{0,400}meta: \(\) => undefined,\r?\n    binding,/);
+  assert.match(sync, /beginAssetServe[\s\S]{0,900}void serveAssetRequest\(m, \{\r?\n    binding,/);
   // 每条 binding 最多 2 条在途 request；超额先排队，队列最多 8 条。
   assert.match(sync, /assetFlowHasRoom[\s\S]{0,300}ASSET_MAX_FLOWS/);
   assert.match(sync, /assetFlowHasRoom\(binding\)[\s\S]{0,100}queueAssetRequest/);
@@ -328,4 +337,12 @@ test('玩家载荷投影搬进 hostSession，sync 只留门面', async () => {
   }
   assert.match(sync, /bindPlayer\(binding, pcId\)/);
   assert.match(sync, /unbindPlayer\(binding\)/);
+});
+
+test('主站导入：生产 API 地址固定，角色卡列表有搜索框', async () => {
+  const src = await readFile(join(root, 'src/components/SingularityImport.tsx'), 'utf8');
+  assert.match(src, /const MAIN_API_BASE = 'https:\/\/singularity7\.fun\/api'/);
+  assert.match(src, /saveConfig\(\{ baseUrl: MAIN_API_BASE, token \}\)/);
+  assert.match(src, /aria-label="搜索角色卡"/);
+  assert.match(src, /cards\.filter\(\(card\) =>/);
 });

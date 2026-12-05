@@ -1,6 +1,7 @@
 import { isPlayerEntry } from './core/deployment';
 import { useEffect, useRef, useState } from 'react';
 import { JudgmentPanel } from './components/JudgmentPanel';
+import { HostDicePanel } from './components/HostDicePanel';
 import { SessionAI } from './components/SessionAI';
 import { SkillPanel } from './components/SkillPanel';
 import { listenPlayerDecisions } from './rules/consent';
@@ -69,7 +70,7 @@ const GUIDE_SEEN = 'ts-guide-seen-v0.2';
 function Editor() {
   const world = useWorld();
   const ui = useUI();
-  const [desk, setDesk] = useState<'dice' | 'ai' | 'skill' | null>(null);
+  const [desk, setDesk] = useState<'dice' | 'roll' | 'ai' | 'skill' | null>(null);
   const [guide, setGuide] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -195,7 +196,8 @@ function Editor() {
               onClick={() => ui.mode !== m.mode && setUI({ mode: m.mode, tool: 'select', tab: m.tab, pendingConn: null, unlock: false })}>{m.label}</button>
           ))}
         </div>
-        <button onClick={() => setDesk(desk === 'dice' ? null : 'dice')}>骰子判定</button>
+        <button onClick={() => setDesk(desk === 'roll' ? null : 'roll')}>掷骰与检定</button>
+        <button onClick={() => setDesk(desk === 'dice' ? null : 'dice')}>骰子判定（旧）</button>
         <button onClick={() => setDesk(desk === 'ai' ? null : 'ai')}>本场 AI</button>
         <button onClick={() => setDesk(desk === 'skill' ? null : 'skill')}>技能</button>
         {ui.trial && <button onClick={() => openPlayerWindow(ui.trial!.players[ui.trial!.current]?.pcId, true)}>打开试玩玩家端</button>}
@@ -289,6 +291,7 @@ function Editor() {
 
       <aside className="session-desk" hidden={!desk}>
         <button className="desk-close" onClick={() => setDesk(null)}>关闭面板</button>
+        <div hidden={desk !== 'roll'}><HostDicePanel /></div>
         <div hidden={desk !== 'dice'}><JudgmentPanel /></div>
         <div hidden={desk !== 'ai'}><SessionAI active={desk === 'ai'} /></div>
         <div hidden={desk !== 'skill'}><SkillPanel /></div>

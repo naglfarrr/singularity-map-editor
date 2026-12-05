@@ -1,5 +1,5 @@
 import { deleteVisionGroup, setVisionGroup, setVisionMode } from '../runtime/actions';
-import { openPlayerWindow } from '../runtime/sync';
+import { openPlayerWindow, publicSquadOf } from '../runtime/sync';
 import { useState } from 'react';
 import { setUI, update, useWorld } from '../core/store';
 import { PATHWAY_SUGGESTIONS } from '../core/defaults';
@@ -10,6 +10,7 @@ import { Num, Row, Section, Txt } from './fields';
 import { SkillTreeEditor } from './SkillTreeEditor';
 import { PcLedger, SessionBar } from './Ledger';
 import { SingularityImport } from './SingularityImport';
+import { CharacterPreviewModal } from './SquadPanel';
 
 const COLORS = ['#e07a5f', '#81b29a', '#f2cc8f', '#3d85c6', '#b07cc6', '#e0a458'];
 
@@ -37,8 +38,10 @@ function TagInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) 
 export function PartyPanel() {
   const w = useWorld();
   const [importOpen, setImportOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   return (
     <Section title="队伍" extra={<span className="inline">
+      <button className="small" onClick={() => setPreviewOpen(true)}>资料与技能</button>
       <button className="small" onClick={() => setImportOpen(true)}>主站导入</button>
       <button className="small" title="追加空白角色" onClick={() => update((d) => {
         d.party.push({ id: uid(), name: '新角色', tags: [], color: COLORS[d.party.length % COLORS.length] });
@@ -74,7 +77,7 @@ export function PartyPanel() {
             if (e.target.value) pc.pathway = e.target.value; else delete pc.pathway;
           })}>
             <option value="">按已解锁技能自动（{currentPathwayOf(p) ?? '未设定'}）</option>
-            {[...new Set(SKILL_LIBRARY.map((s) => s.pathway))].map((x) => <option key={x} value={x}>{x}</option>)}
+            {[...new Set([...SKILL_LIBRARY.map((s) => s.pathway), ...(p.skillCards ?? []).map((s) => s.pathway), ...(p.pathway ? [p.pathway] : [])])].map((x) => <option key={x} value={x}>{x}</option>)}
           </select></Row>
           <Row label="头像"><span className="inline">
             {p.avatar && <img className="pc-avatar" src={p.avatar} alt="" />}
@@ -125,6 +128,7 @@ export function PartyPanel() {
         </div>
       ))}
       {importOpen && <SingularityImport onClose={() => setImportOpen(false)} />}
+      {previewOpen && <CharacterPreviewModal cards={publicSquadOf(w)} onClose={() => setPreviewOpen(false)} />}
     </Section>
   );
 }

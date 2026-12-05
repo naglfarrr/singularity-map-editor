@@ -415,8 +415,98 @@ export interface GameMap {
 }
 
 /** 玩家记得的物件样子。回到灰区之前，物件怎么变玩家都不知道。 */
-/** 发给玩家窗口的技能说明：只有公开的那部分，私有实现不进玩家端数据。 */
-export interface PublicSkill { id: string; name: string; pathway: string; group: string; sequence: number; desc: string; me: number }
+/**
+ * 发给玩家窗口的技能说明：导入时冻结的公开快照。
+ *
+ * `detail/summary/judge/range/target/...` 是旧跑团房间技能窗需要的字段；
+ * `comment/effects` 不是权限秘密，只是默认不显示，保留给以后做自动化或 GM 调试。
+ */
+export interface PublicSkill {
+  id: string;
+  name: string;
+  pathway: string;
+  group: string;
+  sequence: number;
+  desc: string;
+  me: number;
+  orientation?: string;
+  tags?: string[];
+  summary?: string;
+  detail?: string;
+  judge?: string;
+  range?: string;
+  target?: string;
+  delay?: string;
+  duration?: string;
+  enhancement?: string;
+  actions?: string[];
+  comment?: string;
+  effects?: Record<string, unknown>;
+}
+
+/** 发给玩家窗口的公共小队卡：只含旧房间允许队员互看的那部分。 */
+export interface PublicSquadCard {
+  id: Id;
+  name: string;
+  avatar?: string;
+  color: string;
+  tags: string[];
+  pathway?: string;
+  sequence?: string;
+  level?: number;
+  hp: number;
+  hpMax: number;
+  me?: number;
+  meMax?: number;
+  attributes?: Record<string, number>;
+  skills: PublicSkill[];
+  lifeSkill?: { title: string; description: string; effects?: Record<string, unknown> };
+  story?: string;
+  dead?: boolean;
+}
+
+export type DiceScale = 20 | 100;
+export type DiceEffect = 'normal' | 'advantage' | 'disadvantage';
+export type DiceSegment = 'critical-failure' | 'failure' | 'success' | 'critical-success' | 'unknown';
+
+/** 玩家窗口 → 主持端的掷骰/检定请求；主持端负责校验角色归属和生成骰点。 */
+export interface DiceRequest {
+  kind: 'dice' | 'check';
+  /** 检定角色。玩家请求会被主持端强制改成自己的绑定角色；GM 可以选任意 PC。 */
+  actorPcId?: Id | null;
+  /** 房间尺（D20/D100）。不填就跟随房间设置。 */
+  scale?: DiceScale;
+  effect?: DiceEffect;
+  /** 自由骰：颗数、面数、修正。 */
+  count?: number;
+  sides?: number;
+  modifier?: number;
+  /** 属性检定：属性名，例如「力量」。 */
+  attribute?: string;
+}
+
+/** 主持端结算并广播的一条骰点记录。 */
+export interface DiceRecord {
+  id: Id;
+  at: number;
+  session: number;
+  by: 'gm' | 'player';
+  kind: 'dice' | 'check';
+  actorPcId?: Id | null;
+  actorName: string;
+  sides: number;
+  values: number[];
+  used: number;
+  modifier?: number;
+  total: number;
+  scale?: DiceScale;
+  effect?: DiceEffect;
+  attribute?: string;
+  raw?: number;
+  threshold?: number;
+  segment?: DiceSegment;
+  label: string;
+}
 
 export interface SeenObject {
   id: Id;
@@ -527,8 +617,21 @@ export interface PC {
   sex?: Sex; // 不填按「其他」算，默认身高 170
   heightCm?: number; // 不填按性别默认
   skills?: string[]; // 已解锁的技能 id（技能数据随编辑器走）
+  /**
+   * 从主站导入时冻结的公开技能文本。`skills` 仍是 id，解锁/发动按 id 走；
+   * 显示优先用这份快照，本地没有的技能也不会因为 `SKILL_LIBRARY` 查不到而消失。
+   */
+  skillCards?: PublicSkill[];
   /** 当前发动的途径。只能发动这个途径下的技能；换途径要付 1 ME。不填就按第一个已解锁技能的途径算。 */
   pathway?: string;
+  /** 导入时带过来的背景故事；玩家端按房间规则公开。 */
+  story?: string;
+  /** 导入时的等级/序列等级，只用于展示。 */
+  level?: number;
+  /** 主站头像文件 id；`avatar` 可能已经换成可直接显示的 URL 或本地 data URL。 */
+  avatarGuid?: string;
+  /** 生活技能快照。 */
+  lifeSkill?: { title: string; description: string; effects?: Record<string, unknown> };
   /** 当前 ME。角色卡还没导入时留空：留空就不扣也不拦。 */
   me?: number;
   meMax?: number;
@@ -1155,6 +1258,10 @@ export interface PhysicalEvent {
 
 export interface World {
   judgments?: DiceJudgment[];
+  /** 主持端权威的骰点记录；公开骰，玩家载荷里也能看到。 */
+  diceRecords?: DiceRecord[];
+  /** 房间检定尺；没填按 D20。 */
+  diceScale?: DiceScale;
   /** 只在玩家载荷里：最新一次判定不在他视野内，只给这个通知。 */
   judgmentNotice?: JudgmentNotice | null;
   /** 只在玩家载荷里：落在自己身上、等自己掷的判定。别人的判定不会发过来。 */

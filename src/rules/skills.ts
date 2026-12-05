@@ -17,24 +17,45 @@ export interface SkillDef {
   actionId?: string; // 指向公共动作卡；现在是空，等 actions.json
 }
 
-/** 发给玩家窗口的公开说明：只有 id/名字/途径/组/序列/描述/ME，检查口径与动作卡不进玩家端。 */
-export function publicSkillsOf(ids: readonly string[]): PublicSkill[] {
-  const wanted = new Set(ids);
-  return SKILL_LIBRARY.filter((s) => wanted.has(s.id))
-    .map((s) => ({ id: s.id, name: s.name, pathway: s.pathway, group: s.group, sequence: s.sequence, desc: s.desc, me: s.me }));
+/** 本地技能库 → 玩家可见形状。导入快照优先，只有本地库时用它兜底。 */
+function toPublicSkill(s: SkillDef): PublicSkill {
+  return { id: s.id, name: s.name, pathway: s.pathway, group: s.group, sequence: s.sequence, desc: s.desc, me: s.me };
+}
+
+/**
+ * 发给玩家窗口的公开说明。
+ *
+ * 传 PC 时优先用导入时冻结的 `skillCards`；缺快照的旧角色回退本地 `SKILL_LIBRARY`。
+ * 传 id 数组时保持旧调用方式（测试和旧插件还在用）。
+ */
+export function publicSkillsOf(source: Pick<PC, 'skills' | 'skillCards'> | readonly string[]): PublicSkill[] {
+  const fromIds = Array.isArray(source);
+  const ids = [...new Set(fromIds
+    ? source as readonly string[]
+    : ((source as Pick<PC, 'skills'>).skills ?? []))];
+  const snapshot = fromIds
+    ? undefined
+    : new Map(((source as Pick<PC, 'skillCards'>).skillCards ?? []).map((s) => [s.id, s]));
+  return ids
+    .map((id) => snapshot?.get(id) ?? (skillById(id) ? toPublicSkill(skillById(id)!) : undefined))
+    .filter((s): s is PublicSkill => !!s);
 }
 
 export const skillById = (id: string): SkillDef | undefined => SKILL_LIBRARY.find((s) => s.id === id);
 
 /** 当前的途径：角色没指定时，按第一个已解锁技能的途径算；一个技能都没有就是 null。 */
-export function currentPathwayOf(pc: Pick<PC, 'pathway' | 'skills'>): string | null {
+export function currentPathwayOf(pc: Pick<PC, 'pathway' | 'skills' | 'skillCards'>): string | null {
   if (pc.pathway) return pc.pathway;
-  for (const id of pc.skills ?? []) { const s = skillById(id); if (s) return s.pathway; }
+  const snapshots = new Map((pc.skillCards ?? []).map((s) => [s.id, s.pathway]));
+  for (const id of pc.skills ?? []) {
+    const pathway = snapshots.get(id) ?? skillById(id)?.pathway;
+    if (pathway) return pathway;
+  }
   return null;
 }
 
 /** 发动一个技能的 ME 消耗：技能自己的，加上换途径的 1 点。 */
-export function castCost(pc: Pick<PC, 'pathway' | 'skills'>, skill: SkillDef): { cost: number; switching: boolean; from: string | null } {
+export function castCost(pc: Pick<PC, 'pathway' | 'skills' | 'skillCards'>, skill: SkillDef): { cost: number; switching: boolean; from: string | null } {
   const from = currentPathwayOf(pc);
   const switching = !!from && from !== skill.pathway;
   return { cost: skill.me + (switching ? 1 : 0), switching, from };

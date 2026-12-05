@@ -808,6 +808,11 @@ label.check.off { opacity: 0.45; }
 
 /* 主站导入弹窗 */
 .sg-import { width: min(640px, 94vw); }
+.sg-import .inline { flex-wrap: wrap; }
+.sg-import .inline > input { min-width: 180px; }
+.sg-tools { display: flex; align-items: center; gap: 8px; margin: 8px 0 6px; }
+.sg-search { flex: 1; min-width: 0; }
+.sg-tools .muted { flex: none; font-variant-numeric: tabular-nums; }
 .sg-cards { display: flex; flex-direction: column; gap: 4px; max-height: 45vh; overflow: auto; }
 .sg-card {
   display: flex; align-items: center; gap: 8px; padding: 6px 8px;
@@ -818,3 +823,113 @@ label.check.off { opacity: 0.45; }
 .sg-card input { flex: none; }
 .sg-card-name { font-weight: 600; }
 .danger-text { color: var(--danger); font-size: 12px; line-height: 1.5; }
+
+/* ---------- 角色资料 / 小队面板：行为照旧房间，视觉跟随主持台 ---------- */
+.character-sheet { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sheet-head { display: flex; align-items: center; gap: 10px; }
+.sheet-avatar { width: 54px; height: 54px; border-radius: 50%; object-fit: cover; border: 1px solid #3a3a44; flex: none; }
+.sheet-avatar-empty { display: inline-flex; align-items: center; justify-content: center; background: var(--panel2); color: var(--accent); font-size: 22px; font-weight: 700; }
+.sheet-head-text { min-width: 0; }
+.sheet-name { font-size: 18px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 6px; }
+.sheet-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.sheet-vitals { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 6px 0; }
+.sheet-vital { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.sheet-vital .bar { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: #2a2a33; overflow: hidden; }
+.sheet-vital .bar-fill { display: block; height: 100%; background: var(--danger); }
+.sheet-vital .bar-fill.me { background: var(--accent2); }
+.sheet-vital b { color: var(--text); font-variant-numeric: tabular-nums; }
+.sheet-section { border-top: 1px solid #2a2a33; padding-top: 8px; }
+.sheet-section-title { font-size: 12px; font-weight: 600; color: #9aa0b4; margin-bottom: 5px; }
+.sheet-attrs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
+.sheet-attr { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; font-size: 12px; color: var(--muted); }
+.sheet-attr b { color: var(--text); font-variant-numeric: tabular-nums; }
+.sheet-story { white-space: pre-wrap; line-height: 1.65; font-size: 13px; color: var(--text); }
+.sheet-life-skill { line-height: 1.6; font-size: 13px; }
+.sheet-life-skill b { color: var(--accent); }
+.sheet-skill-pathway { margin-bottom: 8px; }
+.sheet-skill-pathway-head { color: var(--accent); font-weight: 600; font-size: 13px; padding: 3px 0; }
+.sheet-skill-group { margin-left: 6px; }
+.sheet-skill-group-name { color: #9aa0b4; font-size: 12px; margin: 3px 0; }
+.sheet-skill-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 6px 7px; border: 1px solid transparent; border-top-color: #2a2a33; background: transparent; color: var(--text); border-radius: 5px; cursor: pointer; }
+.sheet-skill-row:hover, .sheet-skill-row.on { border-color: var(--accent); background: var(--panel2); }
+.sheet-skill-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sheet-skill-row-main b { color: var(--text); }
+.sheet-skill-row-main .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 42ch; }
+.sheet-skill-detail { margin-top: 6px; padding: 8px; border: 1px solid var(--accent); border-radius: 7px; background: var(--panel2); }
+.sheet-skill-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.sheet-skill-tags { margin-top: 2px; font-size: 11px; color: #9aa0b4; }
+.sheet-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; margin: 5px 0; }
+.sheet-metric { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; font-size: 11px; color: var(--muted); border-bottom: 1px dotted var(--line); padding-bottom: 2px; }
+.sheet-metric b { color: var(--text); font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.sheet-skill-summary { margin: 5px 0; color: var(--accent); line-height: 1.55; }
+.sheet-skill-text { margin: 5px 0; white-space: pre-wrap; line-height: 1.65; }
+.sheet-skill-block { margin-top: 6px; line-height: 1.6; }
+.sheet-skill-label { color: #9aa0b4; font-size: 11px; font-weight: 600; margin-bottom: 2px; }
+.sheet-skill-actions { margin: 2px 0 0; padding-left: 18px; }
+
+.squad-panel { display: flex; gap: 0; min-height: 0; height: 100%; }
+.squad-list { width: 220px; max-width: 42%; overflow-y: auto; border-right: 1px solid #2a2a33; padding-right: 8px; flex: none; }
+.squad-list-head { display: flex; align-items: center; gap: 6px; padding: 2px 0 6px; }
+.squad-list-head .small { margin-left: auto; }
+.squad-row { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; padding: 5px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; }
+.squad-row:hover, .squad-row.on { border-color: var(--accent); background: var(--panel2); }
+.squad-row.mine .squad-row-name { color: var(--accent); }
+.squad-avatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 1px solid #3a3a44; flex: none; }
+.squad-avatar-empty { display: inline-flex; align-items: center; justify-content: center; background: var(--panel2); color: var(--accent); font-weight: 700; }
+.squad-row-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+.squad-row-name { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.squad-row-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.squad-row-vitals { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.squad-detail { flex: 1; min-width: 0; overflow-y: auto; padding-left: 12px; }
+.squad-modal { width: min(940px, 96vw); max-height: 88vh; overflow: hidden; }
+.squad-modal .squad-panel { height: min(72vh, 640px); }
+.player-drawer.squad { height: 74%; max-height: 74%; }
+.player-drawer.squad .player-drawer-body { flex: 1; min-height: 0; overflow: hidden; display: flex; padding-bottom: 8px; }
+.player-drawer.squad .squad-panel { width: 100%; height: 100%; }
+.player-drawer.dice { max-height: 74%; }
+.player-drawer.dice .player-drawer-body { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* ---------- 掷骰与检定 ---------- */
+.dice-panel { display: flex; flex-direction: column; gap: 8px; }
+.dice-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dice-panel-head .muted { font-size: 12px; }
+.dice-scale { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.dice-target { font-size: 12px; }
+.dice-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dice-free, .dice-check { border: 1px solid #2a2a33; border-radius: 7px; padding: 8px; min-width: 0; }
+.dice-free h4, .dice-check h4 { margin: 0 0 6px; font-size: 13px; color: var(--accent); }
+.die-types { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; }
+.die-types button { padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; font-size: 11px; }
+.die-types button.chosen { border-color: var(--accent); color: var(--accent); background: var(--panel2); }
+.dice-fields { display: flex; gap: 6px; margin-bottom: 6px; }
+.dice-field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
+.dice-field input, .dice-field select { width: 100%; min-width: 0; }
+.dice-effect { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; }
+.dice-effect button { padding: 3px 7px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; font-size: 11px; }
+.dice-effect button.on { border-color: var(--accent); color: var(--accent); background: var(--panel2); }
+.attr-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.attr-buttons button { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--text); cursor: pointer; }
+.attr-buttons button:hover { border-color: var(--accent); }
+.attr-buttons button span { color: var(--muted); font-size: 12px; }
+.attr-buttons button strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+.dice-help { margin: 6px 0 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.dice-records { border-top: 1px solid #2a2a33; padding-top: 6px; }
+.dice-records-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; font-size: 12px; }
+.dice-record { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px dashed var(--line); font-size: 12px; line-height: 1.45; }
+.dice-record-text { min-width: 0; overflow-wrap: anywhere; }
+.dice-record-label { flex: none; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.dice-record-label.critical-success, .dice-record-label.success { color: var(--ok); border-color: var(--ok); }
+.dice-record-label.critical-failure, .dice-record-label.failure { color: var(--danger); border-color: var(--danger); }
+.dice-record-label.unknown { color: var(--accent2); border-color: var(--accent2); }
+
+@media (max-width: 640px) {
+  .dice-columns { grid-template-columns: 1fr; }
+  .squad-panel { flex-direction: column; }
+  .squad-list { width: auto; max-width: none; display: flex; flex-direction: row; gap: 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid #2a2a33; padding: 0 0 6px; flex: none; }
+  .squad-list-head { display: none; }
+  .squad-row { min-width: 190px; }
+  .squad-row-vitals { display: none; }
+  .squad-detail { padding-left: 0; padding-top: 8px; }
+  .squad-modal .squad-panel { height: 72vh; }
+  .player-dock { flex-wrap: wrap; max-width: calc(100vw - 20px); justify-content: flex-end; }
+}

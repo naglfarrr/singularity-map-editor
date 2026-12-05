@@ -14,7 +14,12 @@ export function SkillTreeEditor({ pc }: { pc: PC }) {
   const hits = q.trim()
     ? all.filter(({ skill }) => `${skill.name}${skill.group}${skill.pathway}${skill.desc}`.includes(q.trim()))
     : null;
-  const unlockedTotal = all.filter(({ skill }) => unlocked.has(skill.id)).length;
+  const localIds = new Set(all.map(({ skill }) => skill.id));
+  // 主站有、本地技能库没有的技能：至少让 GM 看得到/取消勾选，别在技能树里静默消失。
+  const importedOnly = (current.skillCards ?? []).filter((s) => !localIds.has(s.id));
+  const unlockedTotal = [...all.map(({ skill }) => skill.id), ...importedOnly.map((s) => s.id)]
+    .filter((id) => unlocked.has(id)).length;
+  const total = all.length + importedOnly.length;
 
   const toggle = (skillId: string, checked: boolean) => update((d) => {
     const x = d.party.find((p) => p.id === current.id);
@@ -32,7 +37,7 @@ export function SkillTreeEditor({ pc }: { pc: PC }) {
   );
 
   return <details className="pc-skills skill-tree-editor">
-    <summary>技能树 <span className="muted">{unlockedTotal}/{all.length}</span></summary>
+    <summary>技能树 <span className="muted">{unlockedTotal}/{total}</span></summary>
     <input className="skill-tree-search" value={q} placeholder="搜技能（名字 / 组 / 说明）"
       onChange={(e) => setQ(e.target.value)} />
     {hits
@@ -54,6 +59,12 @@ export function SkillTreeEditor({ pc }: { pc: PC }) {
           ))}
         </details>
       ))}
+    {!hits && importedOnly.length > 0 && (
+      <details className="skill-tree-pathway">
+        <summary>导入技能（本地库没有）<span className="muted"> {importedOnly.length}</span></summary>
+        {importedOnly.map((s) => row(s, `${s.group} · 序列 ${s.sequence} · ${s.me} ME`))}
+      </details>
+    )}
     <div className="hint">勾上的技能会出现在这个角色的玩家窗口「我的技能」里，只发公开说明。技能树只是解锁视图，不存储额外等级/前置。</div>
   </details>;
 }

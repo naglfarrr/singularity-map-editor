@@ -6,7 +6,7 @@
 //   3. 把本场收支/创伤写回主站，返回主站 ID 和版本供本地镜像。
 //
 // 这里不碰 world。PAT 只放 sessionStorage，绝不进存档、邀请或日志。
-import type { ExternalSessionRef, PC, TraumaInstance } from '../core/types';
+import type { ExternalSessionRef, PC, PublicSkill, TraumaInstance } from '../core/types';
 import { uid } from '../core/util';
 
 /** 和 tts-mono 的 DEFAULT_MODULE_CODE 对齐；创建场次时按 code 找 moduleId。 */
@@ -98,7 +98,25 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return payload as T;
 }
 
-export interface RemoteSkill { id: string }
+/** tts-mono 导入接口返回的公开技能快照；`comment/effects` 保留但默认不显示。 */
+export interface RemoteSkill {
+  id: string;
+  name?: string | null;
+  orientation?: string | null;
+  tags?: string[] | null;
+  summary?: string | null;
+  detail?: string | null;
+  judge?: string | null;
+  meCost?: string | null;
+  range?: string | null;
+  target?: string | null;
+  delay?: string | null;
+  duration?: string | null;
+  enhancement?: string | null;
+  actions?: string[] | null;
+  comment?: string | null;
+  effects?: Record<string, unknown> | null;
+}
 export interface RemoteTrauma {
   id: string;
   definitionId: string | null;
@@ -133,6 +151,14 @@ export interface RemoteCard {
   dex?: number | null;
   int?: number | null;
   skills?: RemoteSkill[] | null;
+  /** 背景故事；按房间规则公开。 */
+  story?: string | null;
+  /** 等级 / 序列等级，用于小队卡展示。 */
+  level?: number | null;
+  /** 主站头像文件 id；fork 用 `/storage/files/:guid` 显示。 */
+  avatarGuid?: string | null;
+  /** 生活技能快照。 */
+  lifeSkill?: { title?: string | null; description?: string | null; effects?: Record<string, unknown> | null } | null;
   version: number;
   credits?: number;
   traumas?: RemoteTrauma[];
@@ -183,13 +209,32 @@ export async function loadCards(): Promise<{ role: 'gm' | 'player'; cards: Remot
   }
 }
 
+/** 详情接口优先 `/import`；旧版主站没有这条路由时退回已有的单角色详情，导入不会因此失败。 */
+async function fetchCharacterDetail(paths: string[]): Promise<RemoteCard> {
+  let last: unknown;
+  for (const path of paths) {
+    try { return await request<RemoteCard>(path); }
+    catch (error) {
+      last = error;
+      if (!(error instanceof SingularityError && error.status === 404)) throw error;
+    }
+  }
+  throw last;
+}
+
 export async function getCharacterBundle(card: RemoteCard, role: 'gm' | 'player'): Promise<RemoteCardBundle> {
   const prefix = role === 'gm' ? '/gm' : '/player';
-  const [credits, traumas] = await Promise.all([
-    request<RemoteCreditState>(`${prefix}/characters/${encodeURIComponent(card.id)}/credits`),
-    request<RemoteTraumaState>(`${prefix}/characters/${encodeURIComponent(card.id)}/traumas`),
+  const id = encodeURIComponent(card.id);
+  // 列表接口只有摘要；导入时再拉一次完整角色，保证技能文本/背景故事是这一刻的快照。
+  const detailPaths = role === 'gm'
+    ? [`${prefix}/characters/${id}/import`, `${prefix}/characters/${id}`]
+    : [`${prefix}/characters/${id}`];
+  const [detail, credits, traumas] = await Promise.all([
+    fetchCharacterDetail(detailPaths),
+    request<RemoteCreditState>(`${prefix}/characters/${id}/credits`),
+    request<RemoteTraumaState>(`${prefix}/characters/${id}/traumas`),
   ]);
-  return { card, credits, traumas };
+  return { card: detail, credits, traumas };
 }
 
 function epoch(iso: string | null | undefined): number | null {
@@ -224,6 +269,50 @@ function localTraumas(traumas: RemoteTrauma[]): TraumaInstance[] {
   });
 }
 
+function sequenceNumber(name: string | null | undefined): number {
+  const match = /(\d+)/.exec(name ?? '');
+  return match ? Number(match[1]) : 0;
+}
+
+function skillMe(value: string | null | undefined): number {
+  const n = Number.parseInt(value ?? '', 10);
+  return Number.isFinite(n) ? n : 1;
+}
+
+/** 主站公开技能 → 玩家端快照。缺字段的旧列表卡不生成快照，继续回退本地技能库。 */
+function publicSkillOf(skill: RemoteSkill, card: RemoteCard): PublicSkill {
+  const summary = skill.summary ?? '';
+  const detail = skill.detail ?? '';
+  return {
+    id: skill.id,
+    name: skill.name ?? skill.id,
+    pathway: card.pathwayName ?? '通用',
+    group: skill.tags?.[0] ?? skill.orientation ?? '通用',
+    sequence: sequenceNumber(card.sequenceName),
+    desc: summary || detail,
+    me: skillMe(skill.meCost),
+    orientation: skill.orientation ?? undefined,
+    tags: skill.tags ?? undefined,
+    summary: summary || undefined,
+    detail: detail || undefined,
+    judge: skill.judge ?? undefined,
+    range: skill.range ?? undefined,
+    target: skill.target ?? undefined,
+    delay: skill.delay ?? undefined,
+    duration: skill.duration ?? undefined,
+    enhancement: skill.enhancement ?? undefined,
+    actions: skill.actions ?? undefined,
+    comment: skill.comment ?? undefined,
+    effects: skill.effects ?? undefined,
+  };
+}
+
+function remoteAvatarUrl(guid: string | null | undefined): string | undefined {
+  if (!guid) return undefined;
+  const base = normalizeBase(storedConfig().baseUrl);
+  return base ? `${base}/storage/files/${encodeURIComponent(guid)}` : undefined;
+}
+
 /** 主站卡 → fork PC。保留主站角色 UUID 和玩家 UUID，PC.id 仍是本地 ID。 */
 export function mapRemoteCard(
   bundle: RemoteCardBundle,
@@ -239,14 +328,31 @@ export function mapRemoteCard(
     智慧: card.wis ?? card.int ?? 0,
     魅力: card.cha ?? 0,
   };
+  const skills = card.skills ?? [];
+  // 只有完整导入接口才带说明文本；旧摘要接口的 {id} 不覆盖本地技能库。
+  const skillCards = skills.some((s) => !!(s.name || s.summary || s.detail))
+    ? skills.map((s) => publicSkillOf(s, card))
+    : undefined;
   return {
     id: uid(),
     name: card.name,
     color,
     tags: [card.pathwayName, card.sequenceName].filter((x): x is string => !!x),
     sex: sexOf(card.gender),
-    skills: (card.skills ?? []).map((s) => s.id),
+    skills: skills.map((s) => s.id),
+    skillCards,
     pathway: card.pathwayName ?? undefined,
+    story: card.story ?? undefined,
+    level: card.level ?? undefined,
+    avatarGuid: card.avatarGuid ?? undefined,
+    lifeSkill: card.lifeSkill
+      ? {
+          title: card.lifeSkill.title ?? '',
+          description: card.lifeSkill.description ?? '',
+          effects: card.lifeSkill.effects ?? undefined,
+        }
+      : undefined,
+    avatar: remoteAvatarUrl(card.avatarGuid),
     hp: card.hp ?? 0,
     hpMax: card.hp ?? 0,
     me: card.me ?? 0,
@@ -259,7 +365,7 @@ export function mapRemoteCard(
       provider: 'singularity',
       characterId: card.id,
       playerId: card.playerId,
-      version: credits.version,
+      version: card.version,
       fetchedAt: now,
     },
   };
