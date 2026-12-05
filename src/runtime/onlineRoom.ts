@@ -22,11 +22,12 @@ export const relayUrl = (): string => {
 const HOST_KEY = 'ts-online-host';
 const PLAYER_KEY = 'ts-online-player';
 
+interface InviteTarget { pcId: string; spectator: boolean }
 interface HostState {
   socket: RelaySocket;
   roomId: string;
   hostToken: string;
-  invites: Map<string, string>; // inviteId -> pcId
+  invites: Map<string, InviteTarget>; // inviteId -> 角色或观众
 }
 interface PlayerState {
   socket: RelaySocket;
@@ -93,14 +94,15 @@ export async function createOnlineHostRoom(url = relayUrl()): Promise<{ roomId: 
     const created = await socket.request('room.create');
     if (!isRoomCreatedPayload(created.payload)) throw new Error('服务器没有回房间号');
     const { roomId, hostToken } = created.payload;
-    const invites = new Map<string, string>();
+    const invites = new Map<string, InviteTarget>();
     const transport = createWsTransport({
       role: 'host', socket, roomId, token: hostToken,
       onPeerJoined: (binding, inviteId) => {
         peers.add(binding);
         setPeers(peers.size);
-        const pcId = invites.get(inviteId);
-        if (pcId) registerOnlinePlayer(binding, pcId);
+        const target = invites.get(inviteId);
+        if (target?.spectator) registerOnlinePlayer(binding, target.pcId, true);
+        else if (target?.pcId) registerOnlinePlayer(binding, target.pcId);
       },
       onPeerLeft: (binding) => {
         peers.delete(binding);
@@ -140,8 +142,25 @@ export async function inviteOnlinePlayer(pcId: string): Promise<string> {
     roomId: host.roomId, token: host.hostToken, payload: { pcId },
   });
   if (!isRoomInvitedPayload(invited.payload)) throw new Error('服务器没有回邀请链接');
-  host.invites.set(invited.payload.inviteId, pcId);
+  host.invites.set(invited.payload.inviteId, { pcId, spectator: false });
   return invited.payload.joinUrl;
+}
+
+/**
+ * 发一张观众邀请。观众能自由切换跟随谁，默认跟随传入的角色；
+ * 服务器仍然只认邀请和绑定，不需要知道观众与玩家的区别。
+ */
+export async function inviteOnlineSpectator(pcId: string): Promise<string> {
+  if (!host) throw new Error('还没开线上房间');
+  const invited = await host.socket.request('room.invite', {
+    roomId: host.roomId, token: host.hostToken, payload: { pcId, spectator: true },
+  });
+  if (!isRoomInvitedPayload(invited.payload)) throw new Error('服务器没有回邀请链接');
+  host.invites.set(invited.payload.inviteId, { pcId, spectator: true });
+  // 服务端拼的链接永远是玩家链接；观众端靠这个参数切成只读跟随。
+  const url = new URL(invited.payload.joinUrl);
+  url.searchParams.set('spectate', '1');
+  return url.toString();
 }
 
 /** 关房，切回本地窗口模式。 */

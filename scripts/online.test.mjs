@@ -663,3 +663,59 @@ test('重新登记和断线时清掉空闲 ticker', async () => {
   }
   await host.closeOnlineHostRoom();
 });
+
+test('观众邀请：只读跟随、自由切换、媒体照常、不能替角色操作', async () => {
+  const server = await startServer({ port: 0, host: '127.0.0.1', playerOrigin: 'http://localhost:5179', allowNoOrigin: true });
+  servers.push(server);
+  const url = `ws://127.0.0.1:${server.port}`;
+  const host = await load('host6.cjs', 'host', '');
+  const w = host.emptyWorld();
+  w.party = [
+    { id: 'a', name: '甲', tags: [], color: '#fff' },
+    { id: 'b', name: '乙', tags: [], color: '#fff' },
+  ];
+  host.replaceWorld(w);
+  host.setUI({ mapId: w.maps[0].id });
+  await host.createOnlineHostRoom(url);
+
+  const watchUrl = await host.inviteOnlineSpectator('a');
+  const u = new URL(watchUrl);
+  assert.equal(u.searchParams.get('view'), 'player');
+  assert.equal(u.searchParams.get('spectate'), '1');
+  const spectator = await load('spectator6.cjs', 'player', u.search);
+  const joined = await spectator.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  assert.equal(host.pcIdForBinding(joined.binding), null, '观众没有玩家身份');
+
+  host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
+  const seen = [];
+  spectator.listenAsPlayer((m) => seen.push(m), { online: true, binding: joined.binding });
+  await waitFor(() => seen.some((m) => m.type === 'world' && m.world.viewerId === 'a' && m.spectate?.viewing === 'a'));
+  const first = seen.find((m) => m.type === 'world' && m.world.viewerId === 'a');
+  assert.deepEqual(first.spectate.roster.map((p) => p.id), ['a', 'b']);
+  assert.equal(first.you, undefined, '观众拿不到玩家身份');
+  assert.equal(first.world.pendingJudgment, undefined, '观众拿不到待掷判定');
+  assert.equal(first.world.pendingCode, undefined, '观众拿不到密码输入');
+
+  // 自由切换跟随对象：只影响这一条观众绑定。
+  spectator.send({ type: 'spectate', pcId: 'b' });
+  await waitFor(() => seen.some((m) => m.type === 'world' && m.world.viewerId === 'b' && m.spectate?.viewing === 'b'));
+
+  // 观众发玩家操作：主持端必须当没看见，也不能因此被当成有玩家窗口。
+  const before = seen.length;
+  spectator.send({ type: 'move', dx: 1, dy: 0 });
+  spectator.send({ type: 'judge-roll', id: 'x', title: 'x', sides: 20, value: 20, tens: null, units: null, material: 'x', seed: 1, rollId: 'x' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(seen.length, before, '观众操作不应得到任何回应');
+  assert.equal(host.playerWindowFor('b', null), false, '观众不能算成玩家窗口');
+
+  // 媒体广播照样送到观众端；只带内容 key，不带 Blob。
+  host.update((d) => { d.media.push({ id: 'm1', name: '图', mime: 'image/png', size: 1, key: 'k1' }); });
+  const playBefore = seen.length;
+  host.playMedia('m1', '图', true);
+  await waitFor(() => seen.slice(playBefore).some((m) => m.type === 'play'));
+  const played = seen.slice(playBefore).find((m) => m.type === 'play');
+  assert.equal(played.mediaId, 'k1');
+  assert.equal(played.blob, undefined);
+
+  await host.closeOnlineHostRoom();
+});

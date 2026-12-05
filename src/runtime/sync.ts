@@ -14,7 +14,8 @@ export type { SyncBody, SyncMsg, TrialMoveSignal } from './messages';
 import {
   combatNoticeFor, forPlayer, pendingFor, pendingForPlayer, codeForPlayer, trialFlagsFor,
   playerWorld, playerMap, playerDiceMode,
-  bindPlayer, unbindPlayer, clearPlayerBindings, playerEntry, hasPlayerBinding,
+  bindPlayer, bindSpectator, setSpectatorTarget, viewerPcIdOf, isSpectatorBinding,
+  unbindPlayer, clearPlayerBindings, playerEntry, hasPlayerBinding,
   playerEntries, playerBindingKeys, trialBindings, pcIdForBinding,
 } from './hostSession';
 export { playerWorld, playerMap, playerDiceMode, pcIdForBinding };
@@ -273,18 +274,23 @@ export function resetPlayerBindings(): void {
   refreshAssetTransferStats();
 }
 /** 线上邀请被加入时，主持端先把 binding 对到角色；服务器只知道 inviteId，不知道 pcId。 */
-export function registerOnlinePlayer(binding: string, pcId: string): void {
-  if (!binding || !pcId) return;
-  bindPlayer(binding, pcId);
-  const name = getRealWorld().party.find((pc) => pc.id === pcId)?.name;
-  if (name) assetBindingNames.set(binding, name); else assetBindingNames.delete(binding);
-  assetAllow.delete(binding);
-  clearAssetRequestQueues(binding);
+export function registerOnlinePlayer(binding: string, pcId: string, spectator = false): void {
+  if (!binding || (!spectator && !pcId)) return;
+  if (spectator) bindSpectator(binding, pcId); else bindPlayer(binding, pcId);
+  assetAllow.delete(binding); clearAssetRequestQueues(binding);
   assetSessions.set(binding, AssetSession.fresh());
-  assetRequestLog.delete(binding);
-  assetFlows.delete(binding);
+  assetRequestLog.delete(binding); assetFlows.delete(binding);
   stopAssetRateTickIfIdle();
+  rememberAssetName(binding);
   refreshAssetTransferStats();
+}
+/** 媒体面板显示“观众 · 角色名”而不是空名字。 */
+function rememberAssetName(binding: string): void {
+  const p = playerEntry(binding);
+  const name = getRealWorld().party.find((pc) => pc.id === (p ? viewerPcIdOf(p) : null))?.name;
+  if (p?.role === 'spectator') assetBindingNames.set(binding, name ? `观众 · ${name}` : '观众');
+  else if (name) assetBindingNames.set(binding, name);
+  else assetBindingNames.delete(binding);
 }
 /** 服务器告诉主持端这个 binding 断了：别留下能继续请求媒体的僵尸入口。 */
 export function unregisterOnlinePlayer(binding: string): void {
@@ -356,29 +362,46 @@ export function send(body: SyncBody, to?: string) {
       refreshPlayerAssets();
     }
     for (const [binding, p] of playerEntries()) {
-      const w = p.trialContext ? getWorld() : getRealWorld();
+      // 观众只在正式带团里用：永远拿真实世界；试玩窗口才拿 getWorld()。
+      const spectator = isSpectatorBinding(p);
+      const w = spectator ? getRealWorld() : p.trialContext ? getWorld() : getRealWorld();
+      const context = projectContext();
+      const contextOk = p.context === context;
+      // 观众的目标角色被删掉时自动退到队伍第一个；观众绑定本身保留，方便之后再选。
+      const wanted = viewerPcIdOf(p);
+      const target = spectator
+        ? (wanted && w.party.some((pc) => pc.id === wanted) ? wanted : w.party[0]?.id ?? null)
+        : p.pcId;
+      if (spectator && target && target !== wanted) setSpectatorTarget(binding, target);
+      const trialOk = spectator || !p.trialContext || (!!getUI().trial && p.trialContext === worldContext());
+      const targetOk = !!target && w.party.some((pc) => pc.id === target);
+      const valid = contextOk && trialOk && targetOk;
       if (!transport.hasPeer(binding)) {
-        if (transport.peerClosed(binding) || p.context !== projectContext() || !w.party.some(pc => pc.id === p.pcId)) {
+        if (transport.peerClosed(binding) || !contextOk || (!spectator && !targetOk)) {
           unbindPlayer(binding); dropPlayerAssets(binding); transport.dropPeer(binding);
         }
         continue;
       }
-      // A new project requires a fresh host binding. Trial leaves the real project untouched.
-      const context = projectContext();
-      const valid = p.context === context && (!p.trialContext || !!getUI().trial && p.trialContext === worldContext()) && w.party.some(pc => pc.id === p.pcId);
-      const mapId = p.trialContext ? getUI().trial?.mapId ?? null : w.playerMapId;
+      const mapId = spectator ? w.playerMapId : p.trialContext ? getUI().trial?.mapId ?? null : w.playerMapId;
       let out: SyncBody;
       if (!valid) out = { type: 'clear' };
       else if (body.type === 'world') {
-        const projected = playerWorld(w, mapId, p.pcId);
-        const pw = { ...projected, pendingJudgment: pendingForPlayer(p.pcId, p.trialContext), pendingCode: codeForPlayer(p.pcId), combatNotice: combatNoticeFor(p.pcId), utterances: utterancesFor(p.pcId), trialFlags: trialFlagsFor(p.pcId) } as World;
-        setPlayerAssets(binding, pw, !p.trialContext);
-        out = { type: 'world', world: pw, focus: getUI().focus ?? null, cast: getUI().cast ?? null, you: p.pcId, skills: publicSkillsOf(w.party.find((pc) => pc.id === p.pcId)?.skills ?? []),
-          pathway: currentPathwayOf(w.party.find((pc) => pc.id === p.pcId) ?? { skills: [] }),
-          avatar: w.party.find((pc) => pc.id === p.pcId)?.avatar ?? null };
+        const projected = playerWorld(w, mapId, target!);
+        if (spectator) {
+          // 只发画面 + 可跟随名单；判定、密码、说话、技能同意等一概不给观众。
+          setPlayerAssets(binding, projected, true);
+          out = { type: 'world', world: projected, spectate: { roster: w.party.map((pc) => ({ id: pc.id, name: pc.name })), viewing: target } };
+        } else {
+          const pw = { ...projected, pendingJudgment: pendingForPlayer(p.pcId, p.trialContext), pendingCode: codeForPlayer(p.pcId), combatNotice: combatNoticeFor(p.pcId), utterances: utterancesFor(p.pcId), trialFlags: trialFlagsFor(p.pcId) } as World;
+          setPlayerAssets(binding, pw, !p.trialContext);
+          out = { type: 'world', world: pw, focus: getUI().focus ?? null, cast: getUI().cast ?? null, you: p.pcId, skills: publicSkillsOf(w.party.find((pc) => pc.id === p.pcId)?.skills ?? []),
+            pathway: currentPathwayOf(w.party.find((pc) => pc.id === p.pcId) ?? { skills: [] }),
+            avatar: w.party.find((pc) => pc.id === p.pcId)?.avatar ?? null };
+        }
       } else out = body;
       transport.sendToPeer(binding, msg(out));
-      if (!valid) { unbindPlayer(binding); dropPlayerAssets(binding); transport.dropPeer(binding); }
+      // 观众只是暂时没目标（比如队伍清空）时不踢掉；工程变了或玩家角色没了才清。
+      if (!valid && (!contextOk || (!spectator && !targetOk))) { unbindPlayer(binding); dropPlayerAssets(binding); transport.dropPeer(binding); }
     }
     return;
   }
@@ -396,7 +419,7 @@ export function send(body: SyncBody, to?: string) {
     return;
   }
   // 玩家端回传判定的掷骰结果：直接回给打开它的那个主持人窗口。
-  if (body.type === 'judge-roll' || body.type === 'say' || body.type === 'move' || body.type === 'code-submit' || body.type === 'skill-decision') {
+  if (body.type === 'judge-roll' || body.type === 'say' || body.type === 'move' || body.type === 'code-submit' || body.type === 'skill-decision' || body.type === 'spectate') {
     transport.sendToHost(out);
     return;
   }
@@ -429,14 +452,18 @@ function setPlayerAssets(binding: string, w: World, allowBroadcast = false): voi
   assetAllow.set(binding, media);
 }
 
-/** 广播开始/结束时重算所有玩家的 media allow：只多这一个文件，不放开媒体库。 */
+/** 广播开始/结束时重算所有窗口的 media allow：只多这一个文件，不放开媒体库。 */
 function refreshPlayerAssets(): void {
   const w = getRealWorld();
   const context = projectContext();
   for (const [binding, p] of playerEntries()) {
     if (p.trialContext || p.context !== context) continue;
-    if (!w.party.some((pc) => pc.id === p.pcId)) continue;
-    setPlayerAssets(binding, playerWorld(w, w.playerMapId, p.pcId), true);
+    let viewId = viewerPcIdOf(p);
+    if (isSpectatorBinding(p) && (!viewId || !w.party.some((pc) => pc.id === viewId))) {
+      viewId = w.party[0]?.id ?? null;
+    }
+    if (!viewId || !w.party.some((pc) => pc.id === viewId)) continue;
+    setPlayerAssets(binding, playerWorld(w, w.playerMapId, viewId), true);
   }
 }
 function dropPlayerAssets(binding: string): void { clearAssetRequestQueues(binding); assetAllow.delete(binding); assetSessions.delete(binding); assetRequestLog.delete(binding); assetFlows.delete(binding); assetBindingNames.delete(binding); stopAssetRateTickIfIdle(); refreshAssetTransferStats(); }
@@ -591,7 +618,7 @@ export function pushCodeRequest(pcId: string): void {
   const request = codeForPlayer(pcId);
   if (!request) return;
   for (const [binding, entry] of playerEntries()) {
-    if (entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
+    if (isSpectatorBinding(entry) || entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
     const msg: SyncMsg = { type: 'code-request', request, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN };
     transport.sendToPeer(binding, msg);
   }
@@ -600,7 +627,7 @@ export function pushCodeRequest(pcId: string): void {
 /** 密码裁定完了：玩家窗口收到反馈并收掉输入框。只发文字，不发密码和门锁内部数据。 */
 export function pushCodeResult(pcId: string, id: string, text?: string): void {
   for (const [binding, entry] of playerEntries()) {
-    if (entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
+    if (isSpectatorBinding(entry) || entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
     const msg: SyncMsg = { type: 'code-result', id, ...(text ? { text } : {}), __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN };
     transport.sendToPeer(binding, msg);
   }
@@ -612,7 +639,7 @@ export function onCodeSubmit(m: Extract<SyncMsg, { type: 'code-submit' }>, ref: 
   if (!p || p.id !== m.id) return;
   const binding = bindingOf(ref);
   const entry = binding ? playerEntry(binding) : undefined;
-  if (!entry || entry.pcId !== p.pcId) return;
+  if (!entry || isSpectatorBinding(entry) || entry.pcId !== p.pcId) return;
   if (!sameContextWindow(entry)) return;
   if (m.from !== SESSION) return;
   if (typeof m.code !== 'string' || !m.code) return;
@@ -625,7 +652,7 @@ export function onCodeSubmit(m: Extract<SyncMsg, { type: 'code-submit' }>, ref: 
 /** 这个角色有没有开着的玩家窗口：有就让他自己掷，没有就见证者代掷。 */
 export function playerWindowFor(pcId: string, trialContext: string | null = getUI().trial ? worldContext() : null): boolean {
   for (const [binding, e] of playerEntries()) {
-    if (e.pcId !== pcId || !transport.hasPeer(binding)) continue;
+    if (isSpectatorBinding(e) || e.pcId !== pcId || !transport.hasPeer(binding)) continue;
     // 试玩窗口和真实窗口不能互相冒充：只认当前上下文的那个。
     if ((e.trialContext ?? null) === trialContext) return true;
   }
@@ -636,7 +663,7 @@ export function pushJudgmentRequest(pcId: string): void {
   // 只发「要掷什么」，不发主持端内部的结算数据：
   // jump 里带着落点、摔伤档，推给玩家等于把结果提前告诉他；context 也不给玩家。
   for (const [binding, entry] of playerEntries()) {
-    if (entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
+    if (isSpectatorBinding(entry) || entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
     const p = pendingFor(pcId, entry.trialContext);
     if (!p) continue;
     const judgment = forPlayer(p);
@@ -648,7 +675,7 @@ export function pushJudgmentRequest(pcId: string): void {
 /** 取消判定时把「别等了」推到那个玩家的窗口：不然他的骰盘会一直挂着，掷了也没人接。 */
 export function pushJudgeCancel(pcId: string, judgmentId: string): void {
   for (const [binding, entry] of playerEntries()) {
-    if (entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
+    if (isSpectatorBinding(entry) || entry.pcId !== pcId || !transport.hasPeer(binding) || !sameContextWindow(entry)) continue;
     const msg: SyncMsg = { type: 'judge-cancel', id: judgmentId, __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN };
     transport.sendToPeer(binding, msg);
   }
@@ -670,7 +697,7 @@ export function closePendingJudgment(): void {
 function onSay(m: Extract<SyncMsg, { type: 'say' }>, ref: PeerRef): void {
   const binding = bindingOf(ref);
   const p = binding ? playerEntry(binding) : undefined;
-  if (!p) return;
+  if (!p || isSpectatorBinding(p)) return;
   const t = getUI().trial;
   if (!t) return;
   const pl = t.players.find((x) => x.pcId === p.pcId);
@@ -696,7 +723,7 @@ export function onMove(m: Extract<SyncMsg, { type: 'move' }>, ref: PeerRef): voi
   const binding = bindingOf(ref);
   if (!binding) return;
   const entry = playerEntry(binding);
-  if (!entry || !trialMoveHandler) return;
+  if (!entry || isSpectatorBinding(entry) || !trialMoveHandler) return;
   if (!Number.isInteger(m.dx) || !Number.isInteger(m.dy)) return;
   if (Math.abs(m.dx) + Math.abs(m.dy) !== 1) return; // 只认一格一步
   const t = getUI().trial;
@@ -718,7 +745,7 @@ export function onJudgeRoll(m: Extract<SyncMsg, { type: 'judge-roll' }>, ref: Pe
   const binding = bindingOf(ref);
   if (!binding) return;
   const entry = playerEntry(binding);
-  if (!entry || entry.pcId !== p.subjectId) return;
+  if (!entry || isSpectatorBinding(entry) || entry.pcId !== p.subjectId) return;
   // 也不能跨上下文：判定自己的上下文要对，来源窗口也得是同一类窗口——
   // 试玩窗口不能替真实判定掷，真实窗口也不能替试玩判定掷。
   if (p.context !== worldContext()) return;
@@ -756,6 +783,37 @@ export function reportJudgmentRoll(body: Extract<SyncBody, { type: 'judge-roll' 
   send({ ...body });
 }
 
+/** 观众切换跟随角色：只接受当前工程里的观众绑定；目标必须在队伍里。 */
+function onSpectate(m: Extract<SyncMsg, { type: 'spectate' }>, ref: PeerRef): void {
+  const binding = bindingOf(ref);
+  if (!binding) return;
+  const entry = playerEntry(binding);
+  if (!entry || !isSpectatorBinding(entry) || entry.context !== projectContext()) return;
+  if (typeof m.pcId !== 'string' || !m.pcId) return;
+  if (!getRealWorld().party.some((pc) => pc.id === m.pcId)) return;
+  setSpectatorTarget(binding, m.pcId);
+  pushSpectatorWorld(binding);
+}
+
+/** 只给一条观众绑定重推当前跟随角色的画面，不动其他玩家窗口。 */
+function pushSpectatorWorld(binding: string): void {
+  const entry = playerEntry(binding);
+  if (!entry || !isSpectatorBinding(entry) || !transport.hasPeer(binding)) return;
+  const w = getRealWorld();
+  const target = viewerPcIdOf(entry) ?? w.party[0]?.id;
+  if (!target || !w.party.some((pc) => pc.id === target)) return;
+  const projected = playerWorld(w, w.playerMapId, target);
+  setPlayerAssets(binding, projected, true);
+  const name = w.party.find((pc) => pc.id === target)?.name;
+  assetBindingNames.set(binding, name ? `观众 · ${name}` : '观众');
+  refreshAssetTransferStats();
+  transport.sendToPeer(binding, {
+    type: 'world', world: projected,
+    spectate: { roster: w.party.map((pc) => ({ id: pc.id, name: pc.name })), viewing: target },
+    __ts: 'ts-map', seq: rand(), from: SESSION, inst: INST, born: BORN,
+  });
+}
+
 /** 订阅消息（两条路都听，按编号去重）。 */
 export function listen(fn: (m: SyncMsg, source: MessageEventSource | null, from?: string | null) => void, _player = isPlayerEntry()) {
   return transport.onMessage((m, meta) => fn(m, meta.source, meta.from));
@@ -775,7 +833,7 @@ export function listenAsEditor(onHello: () => void) {
     // 不排除它就会命中这个分支去 renewSession()，所有玩家窗口会永久掉线。
     const playerAsset = m.type === 'asset-request' || m.type === 'asset-cancel';
     if (!playerAsset && m.type !== 'hello' && m.type !== 'judge-roll' && m.type !== 'say' && m.type !== 'move'
-      && m.type !== 'code-submit' && m.type !== 'skill-decision' && m.from === SESSION && m.inst !== INST) {
+      && m.type !== 'code-submit' && m.type !== 'skill-decision' && m.type !== 'spectate' && m.from === SESSION && m.inst !== INST) {
       const iAmNewer = m.born < BORN || (m.born === BORN && m.inst < INST);
       if (iAmNewer) renewSession();
       else { send({ type: 'taken' }); onHello(); saveNow(); } // 我是原来那个：叫对方换号，重推一次世界（万一玩家窗口刚才收到了对方的），并重存一次自己的槽（万一对方存进来过）
@@ -783,6 +841,7 @@ export function listenAsEditor(onHello: () => void) {
     }
     if (m.type === 'claim' || m.type === 'taken' || m.type === 'alive') return;
     if (m.type === 'judge-roll') { onJudgeRoll(m, meta.from ?? meta.source); return; }
+    if (m.type === 'spectate') { onSpectate(m, meta.from ?? meta.source); return; }
     if (m.type === 'code-submit') { onCodeSubmit(m, meta.from ?? meta.source); return; }
     if (m.type === 'say') { onSay(m, meta.from ?? meta.source); return; }
     if (m.type === 'move') { onMove(m, meta.from ?? meta.source); return; }

@@ -15,21 +15,79 @@ import { effectiveLayer, emptyVision } from '../scene/vision';
 // sync.ts 仍是公开门面，playerWorld/playerMap/playerDiceMode 由它 re-export。
 // 其余 export 只给 sync.ts 组装玩家载荷用，不是对外 API。
 
-/** 一个玩家窗口的绑定：pcId 是身份也是视角；试玩窗口多带一个试玩上下文，和真实窗口互相不认。 */
-export type PlayerBinding = { pcId: string; context: number; trialContext?: string };
+/**
+ * 一个窗口的绑定。
+ * - 玩家：pcId 是身份也是视角；试玩窗口多带一个试玩上下文，和真实窗口互相不认。
+ * - 观众：pcId 为空，viewPcId 是当前跟随的角色；只有观察权，不能替角色做任何操作。
+ */
+export type PlayerBinding = {
+  pcId: string;
+  context: number;
+  trialContext?: string;
+  role?: 'player' | 'spectator';
+  viewPcId?: string;
+};
 // Binding is held only by the host; the URL carries an opaque reconnect capability, never a selectable pcId.
 const players = new Map<string, PlayerBinding>();
 const bindingsKey = () => `ts-player-bindings-${SESSION}`;
 try {
-  const saved = JSON.parse(sessionStorage.getItem(bindingsKey()) ?? '{}') as Record<string, string>;
-  for (const [binding, pcId] of Object.entries(saved)) if (typeof pcId === 'string') players.set(binding, { pcId, context: projectContext() });
+  const saved = JSON.parse(sessionStorage.getItem(bindingsKey()) ?? '{}') as Record<string, unknown>;
+  for (const [binding, value] of Object.entries(saved)) {
+    // 旧格式是 binding: pcId 字符串；观众格式是新加的对象。
+    if (typeof value === 'string') players.set(binding, { pcId: value, context: projectContext() });
+    else if (value && typeof value === 'object') {
+      const v = value as { pcId?: unknown; role?: unknown; viewPcId?: unknown };
+      if (v.role === 'spectator') {
+        players.set(binding, {
+          pcId: '',
+          context: projectContext(),
+          role: 'spectator',
+          ...(typeof v.viewPcId === 'string' && v.viewPcId ? { viewPcId: v.viewPcId } : {}),
+        });
+      } else if (typeof v.pcId === 'string') {
+        players.set(binding, { pcId: v.pcId, context: projectContext() });
+      }
+    }
+  }
 } catch { /* no reconnect state */ }
 function saveBindings() {
-  try { sessionStorage.setItem(bindingsKey(), JSON.stringify(Object.fromEntries([...players].filter(([, p]) => !p.trialContext).map(([key, p]) => [key, p.pcId])))); } catch { /* unavailable */ }
+  try {
+    // 普通玩家继续存字符串，兼容旧版本和现有读取；观众存对象。
+    sessionStorage.setItem(bindingsKey(), JSON.stringify(Object.fromEntries([...players]
+      .filter(([, p]) => !p.trialContext)
+      .map(([key, p]) => [key, p.role === 'spectator'
+        ? { role: 'spectator', pcId: p.viewPcId ?? '' }
+        : p.pcId]))));
+  } catch { /* unavailable */ }
 }
 export function bindPlayer(binding: string, pcId: string, trialContext?: string): void {
-  players.set(binding, { pcId, context: projectContext(), ...(trialContext ? { trialContext } : {}) });
+  players.set(binding, { pcId, role: 'player', context: projectContext(), ...(trialContext ? { trialContext } : {}) });
   saveBindings();
+}
+/** 线上观众：只有观察权，viewPcId 是当前跟随的角色。 */
+export function bindSpectator(binding: string, viewPcId?: string): void {
+  players.set(binding, {
+    pcId: '',
+    role: 'spectator',
+    context: projectContext(),
+    ...(viewPcId ? { viewPcId } : {}),
+  });
+  saveBindings();
+}
+/** 观众切换跟随目标；返回 false 表示这条绑定不是观众。 */
+export function setSpectatorTarget(binding: string, pcId: string): boolean {
+  const p = players.get(binding);
+  if (!p || p.role !== 'spectator' || !pcId) return false;
+  p.viewPcId = pcId;
+  saveBindings();
+  return true;
+}
+/** 观众当前跟随谁；普通玩家返回自己的 pcId。 */
+export function viewerPcIdOf(p: PlayerBinding): string | null {
+  return p.role === 'spectator' ? p.viewPcId ?? null : p.pcId;
+}
+export function isSpectatorBinding(p: PlayerBinding | undefined): boolean {
+  return !!p && p.role === 'spectator';
 }
 export function unbindPlayer(binding: string): void {
   players.delete(binding);
@@ -44,7 +102,11 @@ export function hasPlayerBinding(binding: string): boolean { return players.has(
 export function playerEntries(): IterableIterator<[string, PlayerBinding]> { return players.entries(); }
 export function playerBindingKeys(): string[] { return [...players.keys()]; }
 export function trialBindings(): Array<[string, PlayerBinding]> { return [...players].filter(([, p]) => !!p.trialContext); }
-export function pcIdForBinding(binding: string): string | null { return players.get(binding)?.pcId ?? null; }
+export function pcIdForBinding(binding: string): string | null {
+  const p = players.get(binding);
+  // 观众不是任何角色，绝不能拿跟随目标去冒充身份（技能同意、掷骰都靠这条）。
+  return p && p.role !== 'spectator' ? p.pcId : null;
+}
 
 /**
  * 试玩里刚发生的攻击，推给跟他有关的玩家。

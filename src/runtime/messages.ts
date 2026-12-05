@@ -13,8 +13,15 @@ export type AssetBody =
   | { type: 'asset-fail'; requestId: string; key: string; reason: AssetFailReason }
   | { type: 'asset-cancel'; requestId: string; key?: string };
 
+/** 观众端的附加信息：可跟随的角色名单，以及当前跟随谁。普通玩家收不到。 */
+export type SpectateInfo = {
+  roster: { id: string; name: string }[];
+  viewing: string | null;
+};
+
 export type SyncBody =
-  | { type: 'world'; world: World; focus?: Focus | null; cast?: SkillCast | null; you?: string; skills?: PublicSkill[]; pathway?: string | null; avatar?: string | null }
+  | { type: 'world'; world: World; focus?: Focus | null; cast?: SkillCast | null; you?: string; skills?: PublicSkill[]; pathway?: string | null; avatar?: string | null; spectate?: SpectateInfo }
+  | { type: 'spectate'; pcId: string } // 观众→主持：切换跟随角色
   | { type: 'skill-decision'; castId: string; ok: boolean } // 玩家窗口回传：同不同意发动
   | { type: 'hello'; binding?: string }
   | { type: 'judge-request'; judgment: PendingJudgment } // 见证者→玩家：轮到你自己掷

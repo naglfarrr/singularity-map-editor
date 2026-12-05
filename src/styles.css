@@ -246,6 +246,19 @@ textarea { resize: vertical; }
   position: absolute; top: 14px; left: 14px; font-size: 15px; font-weight: 600; color: var(--text);
   padding: 6px 14px; border-radius: 8px; background: rgba(0, 0, 0, 0.62); border: 1px solid #333; pointer-events: none;
 }
+/* 观众端：只读跟随条，别挡住地图操作 */
+.spectator-bar {
+  position: absolute; top: 14px; left: 14px; z-index: 7;
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 12px; border-radius: 8px;
+  background: rgba(0, 0, 0, 0.66); border: 1px solid #333;
+}
+.spectator-bar label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.spectator-bar select { min-height: 28px; }
+.spectator-badge {
+  font-size: 11px; color: var(--accent); border: 1px solid var(--accent);
+  border-radius: 999px; padding: 1px 7px; white-space: nowrap;
+}
 .clue { padding: 8px 0; border-top: 1px solid #2a2a33; line-height: 1.6; font-size: 14px; }
 .player-media {
   position: absolute; inset: 6% 8%; display: grid; place-items: center; background: rgba(0, 0, 0, 0.85);

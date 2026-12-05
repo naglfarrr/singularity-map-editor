@@ -29,7 +29,7 @@ export interface RoomJoinedPayload { binding: string; playerToken: string }
 export interface RoomReconnectedPayload { binding: string }
 export interface PeerJoinedPayload { inviteId: string; binding: string }
 export interface PeerLeftPayload { binding: string }
-export interface RoomInvitePayload { pcId?: string }
+export interface RoomInvitePayload { pcId?: string; spectator?: boolean }
 export interface RoomClosedPayload { reason?: string }
 export interface ErrorPayload { code: string; message?: string }
 
@@ -97,7 +97,8 @@ export function isPeerLeftPayload(v: unknown): v is PeerLeftPayload {
   return isRecord(v) && nonEmpty(v.binding);
 }
 export function isRoomInvitePayload(v: unknown): v is RoomInvitePayload {
-  return isRecord(v) && (v.pcId === undefined || typeof v.pcId === 'string');
+  return isRecord(v) && (v.pcId === undefined || typeof v.pcId === 'string')
+    && (v.spectator === undefined || typeof v.spectator === 'boolean');
 }
 export function isRoomClosedPayload(v: unknown): v is RoomClosedPayload {
   return isRecord(v) && (v.reason === undefined || typeof v.reason === 'string');
