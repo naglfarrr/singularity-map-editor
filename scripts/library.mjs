@@ -44,7 +44,7 @@ export function objectPath(prefix, sha256, mime, file = '') {
 }
 
 function publicBase(baseUrl) {
-  const raw = String(baseUrl || DEFAULT_BASE).trim();
+  const raw = String(baseUrl || process.env.PUBLIC_BASE_URL || DEFAULT_BASE).trim();
   return raw.endsWith('/') ? raw : `${raw}/`;
 }
 
@@ -90,7 +90,7 @@ export async function readLibraryInput(input) {
 /** 生成远程目录：媒体条目改成 sha256 + 绝对 URL，去掉本地 file/key。 */
 export function buildPublishedCatalog(library, files, opts = {}) {
   const baseUrl = publicBase(opts.baseUrl);
-  const prefix = opts.prefix || DEFAULT_PREFIX;
+  const prefix = opts.prefix || process.env.ALIYUN_OSS_PREFIX || DEFAULT_PREFIX;
   const media = [];
   const objects = new Map();
   const missing = [];
@@ -174,7 +174,7 @@ export async function publishLibrary(input, opts = {}) {
   if (data?.kind !== KIND) throw new Error(`不是 ${KIND} 库文件（读到 ${JSON.stringify(data?.kind)}）`);
   const built = buildPublishedCatalog(data, files, opts);
   const baseUrl = publicBase(opts.baseUrl);
-  const catalogPrefix = (opts.catalogPrefix || DEFAULT_CATALOG_PREFIX).replace(/^\/+|\/+$/g, '');
+  const catalogPrefix = (opts.catalogPrefix || process.env.ALIYUN_OSS_CATALOG_PREFIX || DEFAULT_CATALOG_PREFIX).replace(/^\/+|\/+$/g, '');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const catalogKey = opts.catalogKey || `${catalogPrefix}/library-${stamp}.json`;
   if (opts.dryRun) {

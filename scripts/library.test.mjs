@@ -38,6 +38,21 @@ test('发布目录：媒体改成 sha256 + CDN URL，去掉本地 file/key', () 
   assert.equal(r.droppedPrefabs, 0);
 });
 
+test('PUBLIC_BASE_URL 和 ALIYUN_OSS_PREFIX 可以作为默认值', () => {
+  const oldBase = process.env.PUBLIC_BASE_URL;
+  const oldPrefix = process.env.ALIYUN_OSS_PREFIX;
+  process.env.PUBLIC_BASE_URL = 'https://cdn.example/root';
+  process.env.ALIYUN_OSS_PREFIX = 'assets/test';
+  try {
+    const r = api.buildPublishedCatalog(library, files);
+    assert.equal(r.catalog.baseUrl, 'https://cdn.example/root/');
+    assert.match(r.catalog.media[0].url, new RegExp(`^https://cdn\\.example/root/assets/test/${sha.slice(0, 2)}/${sha}\\.webp$`));
+  } finally {
+    if (oldBase === undefined) delete process.env.PUBLIC_BASE_URL; else process.env.PUBLIC_BASE_URL = oldBase;
+    if (oldPrefix === undefined) delete process.env.ALIYUN_OSS_PREFIX; else process.env.ALIYUN_OSS_PREFIX = oldPrefix;
+  }
+});
+
 test('缺文件的媒体和引用它的元件会被跳过', () => {
   const r = api.buildPublishedCatalog(library, new Map(), { baseUrl: 'https://static.example', prefix: 'assets/v1' });
   assert.deepEqual(r.missing, ['m1']);
