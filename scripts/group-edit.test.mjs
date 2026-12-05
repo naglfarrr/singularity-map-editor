@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'ts-group-edit-'));
 const bundle = join(temp, 'group.cjs');
 await build({
-  stdin: { contents: `export * from './src/runtime/actions'; export * from './src/core/store'; export * from './src/core/defaults'; export * from './src/core/schema'; export * from './src/core/modalStack';`, resolveDir: root },
+  stdin: { contents: `export * from './src/runtime/actions'; export * from './src/core/store'; export * from './src/core/defaults'; export * from './src/core/schema'; export * from './src/core/modalStack'; export * from './src/core/grid';`, resolveDir: root },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
 });
 const storage = () => { const d = new Map(); return { getItem: (k) => d.get(k) ?? null, setItem: (k, v) => d.set(k, v), removeItem: (k) => d.delete(k) }; };
@@ -400,6 +400,34 @@ test('整组旋转 90°：家具宽高交换，墙门跟着转，回退一步', 
   api.undo();
   const back = api.getWorld().maps.find((x) => x.id === m.id);
   assert.deepEqual({ x: back.objects.find((o) => o.id === 'o1').x, w: back.objects.find((o) => o.id === 'o1').w }, { x: 1, w: 2 });
+});
+
+test('整组旋转/镜像会带动物件贴图方向，地面组不受影响', () => {
+  const w = api.emptyWorld();
+  const m = w.maps[0];
+  w.media = [{ id: 'tex', name: '贴图', mime: 'image/png', size: 10 }];
+  const o = { ...api.newObject('object', 1, 1, 1, 1), id: 'o', name: '椅子' };
+  m.objects = [o];
+  m.groups = [
+    { id: 'objg', name: '椅子贴图', cells: api.objectFootprintCells(m.width, m.height, o), objectId: 'o', texture: { mediaId: 'tex' } },
+    { id: 'floor', name: '地面', cells: [api.fineKeyOf(m, 0, 0)], texture: { mediaId: 'tex' } },
+  ];
+  api.replaceWorld(w);
+
+  api.transformObjects(m.id, ['o'], 1, false);
+  let g = api.getWorld().maps[0].groups.find((x) => x.id === 'objg');
+  assert.equal(g.texture.rotate, 90);
+  assert.equal(api.getWorld().maps[0].groups.find((x) => x.id === 'floor').texture.rotate, undefined);
+
+  // 再镜像：贴图保留 90° 旋转，并打开左右镜像。
+  api.transformObjects(m.id, ['o'], 0, true);
+  g = api.getWorld().maps[0].groups.find((x) => x.id === 'objg');
+  assert.deepEqual({ rotate: g.texture.rotate, flipX: g.texture.flipX }, { rotate: 90, flipX: true });
+
+  // 再转 90°：两次旋转叠在镜像之后，等价于只镜像。
+  api.transformObjects(m.id, ['o'], 1, false);
+  g = api.getWorld().maps[0].groups.find((x) => x.id === 'objg');
+  assert.deepEqual({ rotate: g.texture.rotate, flipX: g.texture.flipX }, { rotate: undefined, flipX: true });
 });
 
 test('整组旋转 180°：宽高不变，位置对角换位', () => {

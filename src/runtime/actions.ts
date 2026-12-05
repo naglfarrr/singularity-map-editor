@@ -15,7 +15,8 @@ import { materialAtCell } from '../scene/material';
 import { objectRect } from '../scene/architecture';
 import { slotProblem } from './mediaSlot';
 import { applyKnowledge, type KnowledgeEffect } from '../rules/interaction';
-import type { CellGroup, ComboTemplate, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaMeta, ObjectPrefab, Room, RoomObjectSnapshot, TextureFit, Tier, Token, World } from '../core/types';
+import type { CellGroup, ComboTemplate, Flow, GameMap, LogEntry, MapObject, MediaAttach, MediaMeta, ObjectPrefab, Room, RoomObjectSnapshot, TextureFit, TextureRotation, TextureSpec, Tier, Token, World } from '../core/types';
+import { composeTextureOrientation, isTextureRotation, normalizeTextureRotation } from '../core/texture';
 import { newObject } from '../core/defaults';
 import { NODE_H, NODE_W } from '../rules/flow';
 export { NODE_H, NODE_W, reachable } from '../rules/flow';
@@ -474,6 +475,7 @@ export function transformObjects(mapId: string, ids: readonly string[], rotate: 
     if (!cells.size) continue;
     const out = [...cells].sort((a, b) => a - b);
     const next: CellGroup = { ...g, cells: out };
+    if (g.texture) next.texture = turnedTexture(g.texture, q * 90, mirror);
     const bounds = groupBounds(m.width, out, m.height);
     if (bounds) next.bounds = bounds; else delete next.bounds;
     nextGroups.set(g.id, next);
@@ -730,6 +732,7 @@ export function stampCombo(mapId: string, comboId: string, x: number, y: number,
     }
     if (!cells.length) continue;
     const next: CellGroup = { ...g, id: uid(), objectId, cells };
+    if (g.texture) next.texture = turnedTexture(g.texture, rotate, mirror);
     delete next.sourceId; delete next.textureKey;
     const bounds = groupBounds(dst.width, cells, dst.height);
     if (bounds) next.bounds = bounds; else delete next.bounds;
@@ -2206,6 +2209,39 @@ export function paintCellGroup(mapId: string, groupId: string, cells3: [number, 
   });
 }
 
+/** 重建 TextureSpec 时保留方向字段，避免换图/上传后方向回到 0°。 */
+function textureOrientationFields(t?: TextureSpec): Pick<TextureSpec, 'rotate' | 'flipX'> {
+  return {
+    ...(t?.rotate ? { rotate: normalizeTextureRotation(t.rotate) } : {}),
+    ...(t?.flipX ? { flipX: true } : {}),
+  };
+}
+
+function applyTextureOrientation(texture: TextureSpec, patch: Pick<TextureSpec, 'rotate' | 'flipX'>): boolean {
+  let touched = false;
+  if (patch.rotate !== undefined) {
+    const rotate = normalizeTextureRotation(patch.rotate);
+    if (rotate) {
+      if (texture.rotate !== rotate) { texture.rotate = rotate; touched = true; }
+    } else if (texture.rotate !== undefined) { delete texture.rotate; touched = true; }
+  }
+  if (patch.flipX !== undefined) {
+    if (patch.flipX) {
+      if (!texture.flipX) { texture.flipX = true; touched = true; }
+    } else if (texture.flipX) { delete texture.flipX; touched = true; }
+  }
+  return touched;
+}
+
+/** 物件整组旋转/镜像时，贴图方向跟着走；地面组不走这条路，方向由作者显式设。 */
+function turnedTexture(texture: TextureSpec, turn: number, mirror: boolean): TextureSpec {
+  const orientation = composeTextureOrientation(texture, turn, mirror);
+  const next = { ...texture };
+  if (orientation.rotate) next.rotate = orientation.rotate; else delete next.rotate;
+  if (orientation.flipX) next.flipX = true; else delete next.flipX;
+  return next;
+}
+
 /** 绑一张图；null 表示解掉贴图，但组和格子保留。 */
 export function setCellGroupTexture(mapId: string, groupId: string, mediaId: string | null) {
   const media = mediaId ? getWorld().media.find((m) => m.id === mediaId) : undefined;
@@ -2215,7 +2251,19 @@ export function setCellGroupTexture(mapId: string, groupId: string, mediaId: str
     const m = findMap(d, mapId); if (!m) return;
     const g = m.groups?.find((x) => x.id === groupId); if (!g) return;
     if (!mediaId) delete g.texture;
-    else g.texture = { mediaId, fit: g.texture?.fit ?? 'fill', opacity: g.texture?.opacity ?? 1 };
+    else g.texture = {
+      mediaId, fit: g.texture?.fit ?? 'fill', opacity: g.texture?.opacity ?? 1,
+      ...textureOrientationFields(g.texture),
+    };
+  });
+}
+
+/** 改素材自身方向；不动物件脚印、格子或碰撞。顶图和立面图都用这一套。 */
+export function setCellGroupOrientation(mapId: string, groupId: string, patch: Pick<TextureSpec, 'rotate' | 'flipX'>) {
+  update((d) => {
+    const g = findMap(d, mapId)?.groups?.find((x) => x.id === groupId);
+    if (!g?.texture) return;
+    applyTextureOrientation(g.texture, patch);
   });
 }
 
@@ -2280,7 +2328,10 @@ export function setObjectTexture(mapId: string, objectId: string, mediaId: strin
     g.cells = objectFootprintCells(m.width, m.height, o);
     const bounds = groupBounds(m.width, g.cells, m.height);
     if (bounds) g.bounds = bounds; else delete g.bounds;
-    g.texture = { mediaId, fit: fit ?? g.texture?.fit ?? 'fill', opacity: g.texture?.opacity ?? 1 };
+    g.texture = {
+      mediaId, fit: fit ?? g.texture?.fit ?? 'fill', opacity: g.texture?.opacity ?? 1,
+      ...textureOrientationFields(g.texture),
+    };
   });
   return id;
 }
@@ -2291,6 +2342,8 @@ export interface ObjectLookPatch {
   frontMediaId?: string | null;
   fit?: TextureFit;
   opacity?: number;
+  rotate?: TextureRotation;
+  flipX?: boolean;
   artHeight?: number | null;
 }
 
@@ -2319,6 +2372,8 @@ export function applyObjectLook(mapId: string, ids: string[], patch: ObjectLookP
   if (patch.frontMediaId && slotProblem(slotMeta(patch.frontMediaId), 'front')) return [];
   if (patch.fit !== undefined && patch.fit !== 'fill' && patch.fit !== 'contain') return [];
   if (patch.opacity !== undefined && !(patch.opacity >= 0 && patch.opacity <= 1)) return [];
+  if (patch.rotate !== undefined && !isTextureRotation(patch.rotate)) return [];
+  if (patch.flipX !== undefined && typeof patch.flipX !== 'boolean') return [];
   if (patch.artHeight !== undefined && patch.artHeight !== null && !(patch.artHeight > 0 && patch.artHeight <= 6)) return [];
 
   const changed: string[] = [];
@@ -2370,6 +2425,8 @@ export function applyObjectLook(mapId: string, ids: string[], patch: ObjectLookP
           if (patch.opacity !== undefined) { g.texture.opacity = patch.opacity; touched = true; }
         }
       }
+      const textureGroup = m.groups?.find((x) => x.objectId === id);
+      if (textureGroup?.texture && applyTextureOrientation(textureGroup.texture, { rotate: patch.rotate, flipX: patch.flipX })) touched = true;
       if (touched) changed.push(id);
     }
   });
@@ -2384,7 +2441,10 @@ export function copyObjectLook(mapId: string, fromId: string, ids: string[]): st
   const tex = map.groups?.find((g) => g.objectId === fromId)?.texture;
   // 主选这件本来就没有外观：什么都不写，别把别人身上的图顺手扒了（要扒有专门的「全部摘掉贴图」）。
   if (!tex?.mediaId) return [];
-  const patch: ObjectLookPatch = { topMediaId: tex.mediaId, fit: tex.fit, opacity: tex.opacity };
+  const patch: ObjectLookPatch = {
+    topMediaId: tex.mediaId, fit: tex.fit, opacity: tex.opacity,
+    rotate: normalizeTextureRotation(tex.rotate), flipX: !!tex.flipX,
+  };
   if (tex.frontMediaId) patch.frontMediaId = tex.frontMediaId;
   if (src.artHeight !== undefined) patch.artHeight = src.artHeight;
   return applyObjectLook(mapId, ids.filter((id) => id !== fromId), patch);

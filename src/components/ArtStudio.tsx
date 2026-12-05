@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CS } from '../core/util';
 import { setUI, useWorld } from '../core/store';
-import { clearObjectTexture, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectShadow, setObjectTexture, setTokenArt, setTokenWalkSettings, setTokenWalkSheet } from '../runtime/actions';
+import { clearObjectTexture, setCellGroupOrientation, setMapWallSkin, setObjectArtHeight, setObjectFrontTexture, setObjectShadow, setObjectTexture, setTokenArt, setTokenWalkSettings, setTokenWalkSheet } from '../runtime/actions';
 import { useBlobUrl } from '../runtime/media';
 import { fitsSlot, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
+import { TEXTURE_ROTATIONS } from '../core/texture';
 import { subscribeTexture, textureImage, textureRevision } from '../scene/texture';
 import { drawVolumeObject, drawWallFragment, isVolume, volumeGeom, WALL_CELLS } from '../scene/volume';
 import { drawObject } from '../scene/render';
 import { isArchitectureObject } from '../scene/architecture';
-import type { ArchitectureFragment, GameMap, MapObject, MediaMeta, TextureFit, Token, WallSkin } from '../core/types';
+import type { ArchitectureFragment, GameMap, MapObject, MediaMeta, TextureFit, TextureRotation, Token, WallSkin } from '../core/types';
 
 /** 美术台：物件配外观（顶视图 + 立面图 + 立面高），整张图配墙皮。左挑、中看、右填槽。 */
 
@@ -356,7 +357,7 @@ function WallSlots({ map, pick, setPick, images, choose }: {
 /** 物件面板：三张卡（顶视图 / 立面图 / 影子层）+ 折叠的数值参数。 */
 function ObjectSlots({ map, obj, tex, pick, setPick, images, choose }: {
   map: GameMap; obj: MapObject;
-  tex?: { mediaId: string; fit?: TextureFit; frontMediaId?: string };
+  tex?: { mediaId: string; fit?: TextureFit; frontMediaId?: string; rotate?: TextureRotation; flipX?: boolean };
   pick: PickSlot | null;
   setPick: (v: PickSlot | null) => void;
   images: PickImage[];
@@ -365,6 +366,7 @@ function ObjectSlots({ map, obj, tex, pick, setPick, images, choose }: {
   const world = useWorld();
   const media = (id?: string) => (id ? world.media.find((m) => m.id === id) : undefined);
   const fit = tex?.fit ?? 'fill';
+  const textureGroupId = map.groups?.find((g) => g.objectId === obj.id)?.id;
   const open = (slot: PickSlot) => setPick(pick === slot ? null : slot);
   const picking = pick === 'top' || pick === 'front' || pick === 'shadow';
   return (
@@ -408,6 +410,16 @@ function ObjectSlots({ map, obj, tex, pick, setPick, images, choose }: {
               <option value="fill">拉伸铺满</option>
               <option value="contain">保持比例</option>
             </select>
+          </label>
+          <label className="art-field">方向
+            <select value={tex?.rotate ?? 0} disabled={!tex || !textureGroupId}
+              onChange={(e) => textureGroupId && setCellGroupOrientation(map.id, textureGroupId, { rotate: Number(e.target.value) as TextureRotation })}>
+              {TEXTURE_ROTATIONS.map((r) => <option key={r} value={r}>{r}°</option>)}
+            </select>
+          </label>
+          <label className="art-field">镜像
+            <input type="checkbox" checked={!!tex?.flipX} disabled={!tex || !textureGroupId}
+              onChange={(e) => textureGroupId && setCellGroupOrientation(map.id, textureGroupId, { flipX: e.target.checked })} />
           </label>
           {obj.shadow && (
             <div className="art-triple">
@@ -623,7 +635,7 @@ function WallShowcase({ skin, rev }: { skin?: WallSkin; rev: number }) {
   return <div className="art-prev art-prev-wide"><div className="art-prev-label">墙立面（6 格长，含门和窗）</div><canvas ref={ref} /></div>;
 }
 
-function Showcase({ obj, tex, rev }: { obj: MapObject; tex?: { mediaId: string; fit?: TextureFit; opacity?: number; frontMediaId?: string }; rev: number }) {
+function Showcase({ obj, tex, rev }: { obj: MapObject; tex?: { mediaId: string; fit?: TextureFit; opacity?: number; frontMediaId?: string; rotate?: TextureRotation; flipX?: boolean }; rev: number }) {
   const flatRef = useRef<HTMLCanvasElement>(null);
   const volRef = useRef<HTMLCanvasElement>(null);
 
@@ -675,7 +687,7 @@ function Showcase({ obj, tex, rev }: { obj: MapObject; tex?: { mediaId: string; 
       drawVolumeObject(ctx, obj, false, scale, 1, tex, imageOf);
       ctx.restore();
     });
-  }, [obj, tex?.mediaId, tex?.frontMediaId, tex?.fit, obj.artHeight, obj.height, obj.w, obj.h, rev]);
+  }, [obj, tex?.mediaId, tex?.frontMediaId, tex?.fit, tex?.rotate, tex?.flipX, obj.artHeight, obj.height, obj.w, obj.h, rev]);
 
   return (
     <>

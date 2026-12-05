@@ -2,6 +2,7 @@
 // 这里只做「读目录、转成本地 MediaMeta」；上传由 scripts/library.mjs 负责。
 // 目录里每条素材都带内容哈希和不可变 URL，引用进工程后就是快照，不会跟着目录更新而变。
 import type { MediaMeta, MediaRole, ObjectPrefab } from '../core/types';
+import { isTextureRotation } from '../core/texture';
 import { normalizeCategory } from '../core/util';
 import { prefabUsedMediaIds } from './prefabMedia';
 
@@ -77,6 +78,8 @@ function cleanPrefab(v: unknown): ObjectPrefab | null {
   if (p.thumbMediaId !== undefined && (typeof p.thumbMediaId !== 'string' || !SAFE_ID.test(p.thumbMediaId))) return null;
   if (p.texture && (typeof p.texture.mediaId !== 'string' || !SAFE_ID.test(p.texture.mediaId))) return null;
   if (p.texture?.frontMediaId && !SAFE_ID.test(p.texture.frontMediaId)) return null;
+  if (p.texture?.rotate !== undefined && !isTextureRotation(p.texture.rotate)) return null;
+  if (p.texture?.flipX !== undefined && typeof p.texture.flipX !== 'boolean') return null;
   if (p.texture?.topMissing !== undefined && typeof p.texture.topMissing !== 'boolean') return null;
   if (p.shadow?.mediaId && !SAFE_ID.test(p.shadow.mediaId)) return null;
   const cat = normalizeCategory(typeof p.category === 'string' ? p.category : undefined);

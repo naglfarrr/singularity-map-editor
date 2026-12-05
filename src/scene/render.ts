@@ -15,6 +15,7 @@ import { CS, colName, distToRect, gridDist } from '../core/util';
 import { CLEAR_BANDS, visibleMarks } from './perception';
 import { viewerOf, visionOf } from './sight';
 import { textureImage } from './texture';
+import { drawTextureRect, drawTextureTile } from './texturePaint';
 import { WALL_CELLS, drawVolumeObject, drawWallFragment, isPlaceholderImage, isVolume, tokenDepthScale, volumeGeom } from './volume';
 
 export type Mode = 'edit' | 'art' | 'prep' | 'run' | 'recap' | 'player';
@@ -135,14 +136,8 @@ function drawGroups(ctx: CanvasRenderingContext2D, map: GameMap, list: CellGroup
       // 包围盒跟着变，钉在盒子上砖缝就会跟邻组错开，接缝一眼能看出来。
       const tx0 = Math.floor(dx / step) * step, ty0 = Math.floor(dy / step) * step;
       for (let ty = ty0; ty < dy + dh; ty += step)
-        for (let tx = tx0; tx < dx + dw; tx += step) ctx.drawImage(img, tx, ty, step, step);
-    } else if (texture.fit === 'contain') {
-      const nw = (img as HTMLImageElement).naturalWidth || 0, nh = (img as HTMLImageElement).naturalHeight || 0;
-      if (nw > 0 && nh > 0) {
-        const scale = Math.min(dw / nw, dh / nh);
-        ctx.drawImage(img, dx + (dw - nw * scale) / 2, dy + (dh - nh * scale) / 2, nw * scale, nh * scale);
-      } else ctx.drawImage(img, dx, dy, dw, dh);
-    } else ctx.drawImage(img, dx, dy, dw, dh);
+        for (let tx = tx0; tx < dx + dw; tx += step) drawTextureTile(ctx, img, texture, tx, ty, step);
+    } else drawTextureRect(ctx, img, texture, dx, dy, dw, dh);
     ctx.restore();
   }
 }
@@ -427,13 +422,7 @@ export function drawObject(ctx: CanvasRenderingContext2D, o: MapObject, player: 
 function drawObjectTexture(ctx: CanvasRenderingContext2D, img: CanvasImageSource, texture: TextureSpec, x: number, y: number, w: number, h: number) {
   const opacity = Math.max(0, Math.min(1, texture.opacity ?? 1));
   ctx.globalAlpha *= opacity;
-  if (texture.fit === 'contain') {
-    const nw = (img as HTMLImageElement).naturalWidth || 0, nh = (img as HTMLImageElement).naturalHeight || 0;
-    if (nw > 0 && nh > 0) {
-      const scale = Math.min(w / nw, h / nh);
-      ctx.drawImage(img, x + (w - nw * scale) / 2, y + (h - nh * scale) / 2, nw * scale, nh * scale);
-    } else ctx.drawImage(img, x, y, w, h);
-  } else ctx.drawImage(img, x, y, w, h);
+  drawTextureRect(ctx, img, texture, x, y, w, h);
 }
 
 /** 悬停/选中时，在物件上方显示一个浮签：名字 [状态] · 高度。 */

@@ -461,6 +461,8 @@ export function checkWorld(w, migrated = false) {
     if (!safeId(v.mediaId)) fail(`${where}.mediaId`, `不合法：${JSON.stringify(v.mediaId)}`);
     if (v.fit !== undefined) oneOf(v.fit, ['fill', 'contain'], `${where}.fit`);
     if (v.opacity !== undefined) num(v.opacity, `${where}.opacity`, 0, 1);
+    if (v.rotate !== undefined) oneOf(v.rotate, [0, 90, 180, 270], `${where}.rotate`);
+    if (v.flipX !== undefined) bool(v.flipX, `${where}.flipX`);
     if (v.topMissing !== undefined) bool(v.topMissing, `${where}.topMissing`);
   };
   const seenObjects = (v, where) => arr(v, where).forEach((o, i) => {

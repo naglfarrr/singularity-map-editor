@@ -1,6 +1,7 @@
 // 全局物件库的搬家文件：一个 zip，里面是 library.json + media/<id>.<ext>。
 // 用来换电脑、给另一台机器同步：A 导出，B 导入合并（同 id 覆盖，图片按内容哈希去重）。
 import type { MediaMeta, ObjectPrefab } from '../core/types';
+import { isTextureRotation } from '../core/texture';
 import { getRaw, storeBlobStatus } from './media';
 
 export interface LibrarySnapshot { prefabs: ObjectPrefab[]; media: MediaMeta[] }
@@ -29,7 +30,9 @@ function cleanPrefab(v: unknown): ObjectPrefab | null {
     || typeof v.height !== 'number' || typeof v.color !== 'string') return null;
   const p = v as unknown as ObjectPrefab;
   if (!Number.isFinite(p.w) || !Number.isFinite(p.h) || p.w < 1 || p.h < 1 || p.w > 200 || p.h > 200) return null;
-  if (p.texture && (typeof p.texture.mediaId !== 'string')) return null;
+  if (p.texture && (typeof p.texture.mediaId !== 'string'
+    || (p.texture.rotate !== undefined && !isTextureRotation(p.texture.rotate))
+    || (p.texture.flipX !== undefined && typeof p.texture.flipX !== 'boolean'))) return null;
   return p;
 }
 

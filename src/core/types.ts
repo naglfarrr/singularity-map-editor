@@ -28,6 +28,9 @@ export interface Material {
 
 export type TextureFit = 'fill' | 'contain';
 
+/** 素材自身的方向：顺时针旋转 + 水平镜像，能表达 8 个朝向。 */
+export type TextureRotation = 0 | 90 | 180 | 270;
+
 /** 一组贴图：图片铺满组的包围盒，组的任意形状负责裁剪。 */
 export interface TextureSpec {
   mediaId: Id;
@@ -35,6 +38,13 @@ export interface TextureSpec {
   opacity?: number; // 0–1，默认 1
   /** 地面贴图按 N×N 格重复一次（格）；不填就拉伸整组包围盒。 */
   tile?: number;
+  /**
+   * 素材自身顺时针旋转多少度；只转图片内容，不转物件脚印、格子或碰撞。
+   * 先旋转，再按 flipX 做屏幕左右镜像；顶图和立面图用同一套方向，故意不限制。
+   */
+  rotate?: TextureRotation;
+  /** 图片再水平镜像一次；和 rotate 合起来能表达全部 8 个朝向。 */
+  flipX?: boolean;
   /**
    * 可选：这件东西的立面图。有它假俯视才把贴图物件画成立体（顶面用上面的俯视图，正面用它）；
    * 没有就保持平面画法——俯视图拉伸成正面只会糊成一团，不如等画师给。

@@ -5,12 +5,13 @@ import { toggleArchitectureDoor } from '../runtime/actions';
 import type { Draft } from 'immer';
 import { useEffect, useRef, useState } from 'react';
 import { canEditMap, getUI, getWorld, setUI, toast, update, useUI, useWorld, worldContext, selectedObjectIds, type UIState } from '../core/store';
-import type { Connection, GameMap, MapObject, MediaMeta, Secret, TextureFit, Token, World } from '../core/types';
+import type { Connection, GameMap, MapObject, MediaMeta, Secret, TextureFit, TextureRotation, Token, World } from '../core/types';
 import { CONN_LABEL, TIERS, TIER_LABEL } from '../core/types';
+import { TEXTURE_ROTATIONS } from '../core/texture';
 import {
   deleteMap, duplicateMap, fillEmptyCells, findMap, giveMapKnowledge, reshapeMaps, setVisionMode, findObj, fireAttach, hideSecret, itemsAt, jumpTo, resizeMap, revealSecret,
   revealObjectIdentity, hideObjectIdentity, sameSel, setObjectEnabled, setObjectState, setObjectStates, resetRoom, applyRoomLayout, moveSlidingObject, deleteMapObject,
-  addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
+  addCellGroup, deleteCellGroup, renameCellGroup, setCellGroupTexture, setCellGroupFit, setCellGroupTile, setCellGroupOpacity, setCellGroupOrientation, setCellGroupZ, setObjectTexture, clearObjectTexture, offerDeleteOrphanBlob,
   applyObjectLook, copyObjectLook, setObjectFrontTexture, savePrefabFromObject, copyObjectsToClipboard, hasObjectClipboard, pasteObjectsFromClipboard, alignObjects, setObjectsHeight, setObjectsColor, deleteMapObjects, transformObjects,
 } from '../runtime/actions';
 import { imageDims, dimsLabel, fitsSlot, ROLE_LABEL, SLOT_LABEL, slotProblem, type MediaSlot } from '../runtime/mediaSlot';
@@ -145,7 +146,11 @@ function CellGroups({ world, map, ui, editable }: { world: World; map: GameMap; 
       update((d) => {
         d.media.push({ id, name: file.name, mime: file.type, size: file.size, key: stored!.key, role: 'floor', ...dims });
         const g = findMap(d, map.id)?.groups?.find((x) => x.id === group!.id);
-        if (g) g.texture = { mediaId: id, fit: g.texture?.fit ?? 'fill', opacity: g.texture?.opacity ?? 1 };
+        if (g) g.texture = {
+          mediaId: id, fit: g.texture?.fit ?? 'fill', opacity: g.texture?.opacity ?? 1,
+          ...(g.texture?.rotate ? { rotate: g.texture.rotate } : {}),
+          ...(g.texture?.flipX ? { flipX: true } : {}),
+        };
       });
     } catch {
       if (stored) await offerDeleteOrphanBlob(file.name, stored);
@@ -191,6 +196,14 @@ function CellGroups({ world, map, ui, editable }: { world: World; map: GameMap; 
             <option value="fill">铺满整组</option>
             <option value="contain">完整放进整组</option>
           </select></Row>
+          <Row label="素材方向"><span className="inline">
+            <select value={group.texture?.rotate ?? 0} disabled={!group.texture} onChange={(e) => setCellGroupOrientation(map.id, group.id, { rotate: Number(e.target.value) as TextureRotation })}>
+              {TEXTURE_ROTATIONS.map((r) => <option key={r} value={r}>{r}°</option>)}
+            </select>
+            <label className="check"><input type="checkbox" disabled={!group.texture} checked={!!group.texture?.flipX}
+              onChange={(e) => setCellGroupOrientation(map.id, group.id, { flipX: e.target.checked })} /> 镜像</label>
+          </span></Row>
+          <div className="hint">方向只改贴图内容，不改格子形状；90° 的斑马线适合做南北向。</div>
           <Row label="重复（格）"><Num value={group.texture?.tile ?? 0} step={1} min={0} max={64} onChange={(v) => setCellGroupTile(map.id, group.id, v)} /></Row>
           <Row label="不透明度"><Num value={group.texture?.opacity ?? 1} step={0.1} min={0} max={1} onChange={(v) => setCellGroupOpacity(map.id, group.id, v)} /></Row>
           <div className="hint">「重复」填几，贴图就按几格一小块平铺；0 = 拉伸整组。地板一般填素材里画了几块砖。</div>
@@ -537,6 +550,13 @@ export function BatchObjectsPanel({ world, mapId, ids, primaryId, ui }: {
           <option value="fill">铺满物件</option>
           <option value="contain">完整放进物件</option>
         </select></Row>
+        <Row label="素材方向"><span className="inline">
+          <select value={primaryTex?.rotate ?? 0} onChange={(e) => apply({ rotate: Number(e.target.value) as TextureRotation })}>
+            {TEXTURE_ROTATIONS.map((r) => <option key={r} value={r}>{r}°</option>)}
+          </select>
+          <label className="check"><input type="checkbox" checked={!!primaryTex?.flipX}
+            onChange={(e) => apply({ flipX: e.target.checked })} /> 镜像</label>
+        </span></Row>
         <Row label="立面高 (格)"><Num value={primary?.artHeight ?? 0} step={0.1} min={0} onChange={(v) => apply({ artHeight: Number.isFinite(v) && v > 0 ? Math.min(6, v) : null })} /></Row>
         <div className="inline">
           <button className="small" onClick={() => {
@@ -687,6 +707,14 @@ export function ObjectInspector({ world, mapId, o, ui }: { world: World; mapId: 
               <option value="fill">铺满物件</option>
               <option value="contain">完整放进物件</option>
             </select></Row>
+            <Row label="素材方向"><span className="inline">
+              <select value={objectTexture.rotate ?? 0} onChange={(e) => setCellGroupOrientation(mapId, textureGroup.id, { rotate: Number(e.target.value) as TextureRotation })}>
+                {TEXTURE_ROTATIONS.map((r) => <option key={r} value={r}>{r}°</option>)}
+              </select>
+              <label className="check"><input type="checkbox" checked={!!objectTexture.flipX}
+                onChange={(e) => setCellGroupOrientation(mapId, textureGroup.id, { flipX: e.target.checked })} /> 镜像</label>
+            </span></Row>
+            <div className="hint">顶图和立面图共用这个方向；只改图片，不动物件脚印。</div>
             <Row label="不透明度"><Num value={objectTexture.opacity ?? 1} step={0.1} min={0} max={1} onChange={(v) => setCellGroupOpacity(mapId, textureGroup.id, v)} /></Row>
             <Row label="立面图"><select value={objectTexture.frontMediaId ?? ''} onChange={(e) => {
               const error = setObjectFrontTexture(mapId, o.id, e.target.value || null);

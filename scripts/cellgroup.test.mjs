@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'ts-cellgroup-'));
 const bundle = join(temp, 'editor.cjs');
 await build({
-  stdin: { contents: `export * from './src/core/grid'; export * from './src/core/defaults'; export * from './src/core/schema.js'; export * from './src/scene/memory';`, resolveDir: root },
+  stdin: { contents: `export * from './src/core/grid'; export * from './src/core/defaults'; export * from './src/core/schema.js'; export * from './src/core/texture'; export * from './src/scene/memory';`, resolveDir: root },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
 });
 const storage = () => { const data = new Map(); return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) }; };
@@ -85,6 +85,45 @@ test('schema 拒绝重复组 ID、重复/越界小格和坏贴图字段', () => 
   const opacity = validWorld();
   opacity.maps[0].groups[0].texture.opacity = 1.2;
   assert.throws(() => api.checkWorld(opacity), /texture\.opacity/);
+});
+
+test('schema 接受贴图方向/镜像，拒绝坏角度和坏镜像值', () => {
+  const ok = validWorld();
+  ok.maps[0].groups[0].texture.rotate = 90;
+  ok.maps[0].groups[0].texture.flipX = true;
+  ok.maps[0].seen.groups[0].texture.rotate = 270;
+  assert.doesNotThrow(() => api.checkWorld(ok));
+
+  const badRotate = validWorld();
+  badRotate.maps[0].groups[0].texture.rotate = 45;
+  assert.throws(() => api.checkWorld(badRotate), /texture\.rotate/);
+
+  const badFlip = validWorld();
+  badFlip.maps[0].groups[0].texture.flipX = 'yes';
+  assert.throws(() => api.checkWorld(badFlip), /texture\.flipX/);
+});
+
+test('贴图方向复合：旋转累加，镜像反向补偿已有旋转', () => {
+  assert.deepEqual(api.composeTextureOrientation(undefined, 90, false), { rotate: 90 });
+  assert.deepEqual(api.composeTextureOrientation({ rotate: 90 }, 90, false), { rotate: 180 });
+
+  // 已经镜像过的贴图再被物件转 90°：屏幕上的镜像保持不变，旋转要反向补偿。
+  assert.deepEqual(api.composeTextureOrientation({ flipX: true }, 90, false), { rotate: 270, flipX: true });
+  // 再镜像一次会和已有镜像抵消。
+  assert.deepEqual(api.composeTextureOrientation({ rotate: 90, flipX: true }, 0, true), { rotate: 90 });
+  // 镜像 + 90° 的物件变换：先镜像再顺时针转；等价于 flip + 反向转 90°。
+  assert.deepEqual(api.composeTextureOrientation({ rotate: 0 }, 90, true), { rotate: 270, flipX: true });
+  // 当前已经镜像，再被「镜像 + 90°」变换：两次镜像抵消，只剩旋转。
+  assert.deepEqual(api.composeTextureOrientation({ flipX: true }, 90, true), { rotate: 90 });
+  assert.deepEqual(api.normalizeTextureRotation(-90), 270);
+  assert.deepEqual(api.normalizeTextureRotation(450), 90);
+});
+
+test('贴图版本键区分方向/镜像，默认方向保持旧键', () => {
+  assert.equal(api.textureKeyOf({ mediaId: 'tex' }), 'tex~fill~1');
+  assert.equal(api.textureKeyOf({ mediaId: 'tex', rotate: 90 }), 'tex~fill~1~r90');
+  assert.equal(api.textureKeyOf({ mediaId: 'tex', flipX: true }), 'tex~fill~1~f1');
+  assert.equal(api.textureKeyOf({ mediaId: 'tex', rotate: 180, flipX: true }), 'tex~fill~1~r180~f1');
 });
 
 test('schema 校验 bounds 与记忆层内部字段', () => {

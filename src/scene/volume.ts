@@ -8,6 +8,7 @@
 // 这里只负责 ② 的单体画法；排序、淡出、缩放策略在 render.ts 里。
 import { CS } from '../core/util';
 import type { ArchitectureFragment, MapObject, TextureSpec, WallSkin } from '../core/types';
+import { drawTextureRect } from './texturePaint';
 
 /** 俯角的正弦：地面不压缩，只压顶面的进深（≈60°）。 */
 export const VIEW_SIN = 0.87;
@@ -88,24 +89,6 @@ function contentRect(key: string | undefined, img: CanvasImageSource): { x: numb
   }
   contentRects.set(key, rect);
   return rect;
-}
-
-function paintTexture(
-  ctx: CanvasRenderingContext2D, img: CanvasImageSource, texture: TextureSpec,
-  x: number, y: number, w: number, h: number,
-) {
-  const opacity = Math.max(0, Math.min(1, texture.opacity ?? 1));
-  ctx.save();
-  ctx.globalAlpha *= opacity;
-  if (texture.fit === 'contain') {
-    const nw = (img as HTMLImageElement).naturalWidth || 0;
-    const nh = (img as HTMLImageElement).naturalHeight || 0;
-    if (nw > 0 && nh > 0) {
-      const s = Math.min(w / nw, h / nh);
-      ctx.drawImage(img, x + (w - nw * s) / 2, y + (h - nh * s) / 2, nw * s, nh * s);
-    } else ctx.drawImage(img, x, y, w, h);
-  } else ctx.drawImage(img, x, y, w, h);
-  ctx.restore();
 }
 
 /**
@@ -212,12 +195,11 @@ export function drawVolumeObject(
   ctx.fillRect(roofL, topY, w, g.topH);
   if (img && texture) {
     const cr = contentRect(texture.mediaId, img);
-    if (cr) {
-      ctx.save();
-      ctx.globalAlpha *= Math.max(0, Math.min(1, texture.opacity ?? 1));
-      ctx.drawImage(img, cr.x, cr.y, cr.w, cr.h, roofL + 1, topY + 1, w - 2, g.topH - 2);
-      ctx.restore();
-    } else paintTexture(ctx, img, texture, roofL + 1, topY + 1, w - 2, g.topH - 2);
+    ctx.save();
+    ctx.globalAlpha *= Math.max(0, Math.min(1, texture.opacity ?? 1));
+    // contentRect 是裁掉透明边后的内容；旧行为就是把它拉伸铺满顶面，所以有裁剪时强制 fill。
+    drawTextureRect(ctx, img, cr ? { ...texture, fit: 'fill' } : texture, roofL + 1, topY + 1, w - 2, g.topH - 2, cr ?? undefined);
+    ctx.restore();
   }
   // 顶面后沿压一条暗线：没有它，顶面就是一整块平色，读不出"这是个厚度"
   ctx.fillStyle = 'rgba(0,0,0,0.05)';
@@ -240,10 +222,10 @@ export function drawVolumeObject(
   const fx = g.L, fy = wallY, fw = w, fh = g.wallH;
   ctx.fillStyle = o.color;
   ctx.fillRect(fx, fy, fw, fh);
-  if (frontImg) {
-    const cr = contentRect(texture?.frontMediaId, frontImg);
-    if (cr) ctx.drawImage(frontImg, cr.x, cr.y, cr.w, cr.h, fx, fy, fw, fh);
-    else ctx.drawImage(frontImg, fx, fy, fw, fh);
+  if (frontImg && texture) {
+    const cr = contentRect(texture.frontMediaId, frontImg);
+    // 立面图也吃同一套方向。旧行为是整张拉伸铺满立面，所以这里强制 fill。
+    drawTextureRect(ctx, frontImg, { ...texture, fit: 'fill' }, fx, fy, fw, fh, cr ?? undefined);
   } else {
     // 测试用的假 ctx 没有渐变，退回纯色。
     const shade = typeof ctx.createLinearGradient === 'function'

@@ -324,6 +324,36 @@ test('drawCellGroups：按 z 铺图、只画有地形的小格、物件组留给
   assert.equal(Math.round(contain[0][2]), Math.round(2 * 32 + 32 / 12)); // 格子 y=2，垂直居中
 });
 
+test('drawCellGroups：rotate/flipX 走 canvas 变换，90° 时宽高交换', () => {
+  const { map } = fixture();
+  api.update((d) => {
+    const m = api.findMap(d, map.id);
+    m.groups = [{
+      id: 'turned', name: '旋转', cells: [api.fineKeyOf(m, 0, 0), api.fineKeyOf(m, 1, 0)],
+      texture: { mediaId: 'turned', fit: 'fill', rotate: 90, flipX: true },
+    }];
+  });
+  const m = api.findMap(api.getWorld(), map.id);
+  const ops = [], draws = [];
+  const ctx = {
+    globalAlpha: 1, save() { ops.push('save'); }, restore() { ops.push('restore'); },
+    translate(...a) { ops.push(['translate', ...a]); }, rotate(a) { ops.push(['rotate', a]); },
+    scale(...a) { ops.push(['scale', ...a]); }, beginPath() {}, clip() {},
+    drawImage(...args) { draws.push(args); },
+  };
+  const Old = globalThis.Path2D;
+  globalThis.Path2D = class { rect() {} moveTo() {} lineTo() {} arc() {} closePath() {} };
+  try { api.drawCellGroups(ctx, m, () => ({ naturalWidth: 200, naturalHeight: 100 })); } finally { globalThis.Path2D = Old; }
+  assert.equal(draws.length, 1);
+  assert.deepEqual(ops.filter((x) => Array.isArray(x) && x[0] === 'scale'), [['scale', -1, 1]]);
+  assert.deepEqual(ops.filter((x) => Array.isArray(x) && x[0] === 'rotate'), [['rotate', Math.PI / 2]]);
+  const translate = ops.find((x) => Array.isArray(x) && x[0] === 'translate');
+  const targetW = translate[1] * 2, targetH = translate[2] * 2;
+  // 旋转 90° 后，源方向的绘制宽高正好交换。
+  assert.equal(draws[0][3], targetH);
+  assert.equal(draws[0][4], targetW);
+});
+
 test('mergeLayers：多份记忆贴图按组取并集，贴图取最新一版', () => {
   const { map } = fixture();
   const a = api.emptyVision(100), b = api.emptyVision(100);

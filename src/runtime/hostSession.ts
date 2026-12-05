@@ -1,7 +1,7 @@
 import { identityKnown, playerSeen, UNKNOWN_OBJECT } from '../scene/identity';
 import { objectEnabled } from '../core/objectData.js';
 import { isArchitectureObject, clipArchitecture, fogAt, tokenPosition } from '../scene/architecture';
-import { anyVisible } from '../scene/memory';
+import { anyVisible, textureKeyOf } from '../scene/memory';
 import type { CellGroup, CodeRequest, CombatNotice, DiceJudgment, Endpoint, GameMap, PendingJudgment, PlayerClue, Token, VisionLayer, World } from '../core/types';
 import { visibleMarks } from '../scene/perception';
 import { viewerOf, visiblePoint } from '../scene/sight';
@@ -328,8 +328,8 @@ export function playerMap(m: GameMap, L: VisionLayer, pcId?: string): GameMap {
     const x3 = key % fineRows, y3 = Math.floor(key / fineRows);
     return L.fog[Math.floor(y3 / 3) * m.width + Math.floor(x3 / 3)] ?? 0;
   };
-  // tile 也得抄：地板按 N×N 格重复，漏了它玩家端就是把整张地板图拉伸铺满。
-  const copyTexture = (t: CellGroup['texture']) => t ? { mediaId: t.mediaId, ...(t.fit !== undefined ? { fit: t.fit } : {}), ...(t.opacity !== undefined ? { opacity: t.opacity } : {}), ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}), ...(t.tile ? { tile: t.tile } : {}) } : undefined;
+  // tile / 方向也得抄：地板按 N×N 格重复、素材可能被转/镜像，漏了玩家端就会铺错。
+  const copyTexture = (t: CellGroup['texture']) => t ? { mediaId: t.mediaId, ...(t.fit !== undefined ? { fit: t.fit } : {}), ...(t.opacity !== undefined ? { opacity: t.opacity } : {}), ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}), ...(t.tile ? { tile: t.tile } : {}), ...(t.rotate ? { rotate: t.rotate } : {}), ...(t.flipX ? { flipX: true } : {}) } : undefined;
   const visibleGroup = (g: CellGroup, cells: number[], withFullBounds: boolean): CellGroup => {
     const out: CellGroup = { id: g.id, name: '贴图', cells };
     const texture = copyTexture(g.texture);
@@ -369,7 +369,7 @@ export function playerMap(m: GameMap, L: VisionLayer, pcId?: string): GameMap {
     const cells = g.cells.filter((key) => fogOf(key) === 2).sort((a, b) => a - b);
     if (!cells.length) continue;
     const source = g.sourceId ?? g.id;
-    const key = g.textureKey ?? (g.texture ? `${g.texture.mediaId}~${g.texture.fit ?? 'fill'}~${g.texture.opacity ?? 1}` : 'none');
+    const key = g.textureKey ?? textureKeyOf(g.texture);
     const base = opaqueMemoryId(source, key);
     let id = base, n = 0;
     while (usedIds.has(id) && buckets.get(id)?.key !== key) id = `${base}x${++n}`;

@@ -11,6 +11,7 @@ import { normalizeNpcHp, type NpcHpMigrationWarning } from '../rules/combat';
 import { DEFAULT_MATERIALS } from '../core/defaults';
 import { uid } from '../core/util';
 import { emptyVision, mergeLayers, mergeLayersScopedInto, pruneMemory, spatialFog, visionKey } from './vision';
+import { normalizeTextureRotation, textureOrientationSuffix } from '../core/texture';
 import type { Dirty } from './dirty';
 import type { VisionPlan } from './visionPlan';
 
@@ -32,13 +33,19 @@ export function anyVisible(m: { width: number; height: number; fog: number[] }, 
 
 export const emptyLayer = emptyVision;
 
-/** 记忆里物件的外观版本：没有图就是 none；fit/opacity 归一后再比，避免 1 和 0.999999 算两版。 */
+/** 记忆里物件的外观版本：没有图就是 none；fit/opacity/方向归一后再比，避免 1 和 0.999999 算两版。 */
 export function textureKeyOf(t?: TextureSpec) {
-  return t ? `${t.mediaId}~${t.fit ?? 'fill'}~${Math.round((t.opacity ?? 1) * 1000) / 1000}` : 'none';
+  if (!t) return 'none';
+  return `${t.mediaId}~${t.fit ?? 'fill'}~${Math.round((t.opacity ?? 1) * 1000) / 1000}${textureOrientationSuffix(t)}`;
 }
 
 function cloneTexture(t?: TextureSpec): TextureSpec | undefined {
-  return t ? { mediaId: t.mediaId, fit: t.fit, opacity: t.opacity, ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}) } : undefined;
+  return t ? {
+    mediaId: t.mediaId, fit: t.fit, opacity: t.opacity,
+    ...(t.frontMediaId ? { frontMediaId: t.frontMediaId } : {}),
+    ...(t.rotate ? { rotate: normalizeTextureRotation(t.rotate) } : {}),
+    ...(t.flipX ? { flipX: true } : {}),
+  } : undefined;
 }
 
 /** 物件自带贴图的实时图，来自唯一的物件贴图组；一次建表，别每个物件扫一遍组。 */
@@ -175,7 +182,7 @@ function syncLayer(m: Draft<GameMap>, L: Draft<VisionLayer>, rev: number, scope?
   // 贴图组记忆：同一块地按贴图版本分开记。看得见的格子跟现在的贴图，
   // 看不见的格子留在它上次被看见时的那一版；换图只影响看得见的部分。
   // 物件贴图（objectId）是物件外观，等物件外观那一步再接记忆；这里只记地面/贴花。
-  const textureKeyOf = (g: CellGroup) => g.texture ? `${g.texture.mediaId}~${g.texture.fit ?? 'fill'}~${Math.round((g.texture.opacity ?? 1) * 1000) / 1000}` : 'none';
+  const textureKeyOf = (g: CellGroup) => g.texture ? `${g.texture.mediaId}~${g.texture.fit ?? 'fill'}~${Math.round((g.texture.opacity ?? 1) * 1000) / 1000}${textureOrientationSuffix(g.texture)}` : 'none';
   const memorySourceOf = (g: CellGroup) => g.sourceId ?? g.id;
   const liveGroups = (src.groups ?? []).filter((g) => !g.objectId);
   const visibleCellsOf = (g: CellGroup) => new Set(g.cells.filter((key) => spatialFog(src, layer, key) === 1));
