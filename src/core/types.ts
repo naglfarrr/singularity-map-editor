@@ -52,7 +52,8 @@ export interface TextureSpec {
   frontMediaId?: Id;
   /**
    * 明确标记「没有真实顶视图」。这类素材通常只有立面图，mediaId 只是占位图；
-   * 平面视图会把 frontMediaId 缩进脚印里兜底，假俯视不画占位顶面。
+   * 平面视图会把 frontMediaId 缩进脚印里兜底；假俯视按立面 billboard 画，
+   * 不补整脚印的顶面。
    */
   topMissing?: boolean;
 }

@@ -8,6 +8,7 @@
 // 这里只负责 ② 的单体画法；排序、淡出、缩放策略在 render.ts 里。
 import { CS } from '../core/util';
 import type { ArchitectureFragment, MapObject, TextureSpec, WallSkin } from '../core/types';
+import { normalizeTextureRotation } from '../core/texture';
 import { drawTextureRect } from './texturePaint';
 
 /** 俯角的正弦：地面不压缩，只压顶面的进深（≈60°）。 */
@@ -92,6 +93,52 @@ function contentRect(key: string | undefined, img: CanvasImageSource): { x: numb
 }
 
 /**
+ * 只有立面图的物件：不补整脚印的顶面，按立面图内容比例画成 billboard。
+ * - 宽高按 contentRect（裁掉透明边后的内容）保持比例，底边钉在脚印底边；
+ * - 不铺物件底色，透明区露地形，长椅这类镂空家具才不会被填成一块板；
+ * - 顶上加一条很薄的顶边，只提示厚度，不画整块顶面。
+ */
+function drawFrontOnly(
+  ctx: CanvasRenderingContext2D, o: MapObject, g: VolumeGeom,
+  texture: TextureSpec, frontImg: CanvasImageSource, zoom: number, player: boolean,
+): void {
+  const w = g.R - g.L;
+  const size = imageSize(frontImg);
+  const cr = contentRect(texture.frontMediaId, frontImg) ?? { x: 0, y: 0, w: size.w, h: size.h };
+  if (cr.w <= 0 || cr.h <= 0) return;
+  const rotate = normalizeTextureRotation(texture.rotate);
+  // 立面图旋转 90/270 后，外接框的宽高互换；contain 要按视觉宽高算。
+  const vw = rotate % 180 ? cr.h : cr.w;
+  const vh = rotate % 180 ? cr.w : cr.h;
+  const scale = Math.min(w / vw, g.wallH / vh);
+  if (!(scale > 0) || !Number.isFinite(scale)) return;
+  const drawW = vw * scale;
+  const drawH = vh * scale;
+  const x = g.L + (w - drawW) / 2;
+  const y = g.base - drawH;
+
+  const lip = Math.max(1, Math.min(CS * 0.18, drawH * 0.14));
+  ctx.fillStyle = shadeColor(o.color, 0.78);
+  ctx.fillRect(x, y - lip, drawW, lip);
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  ctx.fillRect(x, y - lip, drawW, Math.max(1, lip * 0.30));
+
+  ctx.save();
+  ctx.globalAlpha *= Math.max(0, Math.min(1, texture.opacity ?? 1));
+  drawTextureRect(ctx, frontImg, { ...texture, fit: 'contain' }, x, y, drawW, drawH, cr);
+  ctx.restore();
+
+  if (!player && o.hidden) {
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 1 / Math.max(zoom, 0.2);
+    ctx.strokeRect(x, y, drawW, drawH);
+    ctx.restore();
+  }
+}
+
+/**
  * 画一个体积物件。
  * alpha 由 render.ts 传进来（遮挡淡出时 < 1）；hidden 的斜纹虚线仍只在主持人视角画。
  */
@@ -105,7 +152,15 @@ export function drawVolumeObject(
     ? (o.ghost ?? (!!o.blocksWhen && !o.blocksWhen.includes(o.state)))
     : (!!o.blocksWhen && !o.blocksWhen.includes(o.state));
   const rawTop = texture && imageOf ? imageOf(texture.mediaId) : null;
-  const img = texture && !texture.topMissing && rawTop && !isPlaceholderImage(rawTop) ? rawTop : null;
+  // 没有真实顶图：显式 topMissing、没有顶图 id、或顶图只是 1×1 占位图。
+  // 这种物件只该画立面，不能拿物件底色补一块整脚印的顶面。
+  const topMissing = !!texture && (
+    !!texture.topMissing
+    || !texture.mediaId
+    || (!!rawTop && isPlaceholderImage(rawTop))
+  );
+  const img = texture && !topMissing && rawTop ? rawTop : null;
+  const frontImg = texture?.frontMediaId && imageOf ? imageOf(texture.frontMediaId) : null;
   const w = g.R - g.L;
   const cx = (g.L + g.R) / 2;
 
@@ -171,6 +226,14 @@ export function drawVolumeObject(
   ctx.fill();
   ctx.restore();
 
+  // 只有立面图、没有真实顶图：不补整脚印的顶面，按立面图内容比例画成 billboard。
+  // 透明区直接露地形（长椅的镂空要看得见），顶边只加一条很薄的厚度条。
+  if (topMissing && texture && frontImg && imageSize(frontImg).w > 0 && imageSize(frontImg).h > 0) {
+    drawFrontOnly(ctx, o, g, texture, frontImg, zoom, player);
+    ctx.restore();
+    return;
+  }
+
   // 高度轴横移：screenX = CS*(X + K*Z)，screenY = CS*(Y - Z)。
   // 立面向右倾、顶面整体右移 K*frontH，左边因此露出一条斜的侧面。
   // 这是不破脚印（横向包络只在右侧多出 K*frontH）的前提下唯一能给出"厚度"的方向。
@@ -207,7 +270,6 @@ export function drawVolumeObject(
 
   // 正立面：先剪成平行四边形，再用 transform 的 c 项把纹理按高度逐行横移。
   const wallY = g.base - g.wallH;
-  const frontImg = texture?.frontMediaId && imageOf ? imageOf(texture.frontMediaId) : null;
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(g.L, g.base);
