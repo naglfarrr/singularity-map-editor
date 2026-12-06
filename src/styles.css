@@ -744,6 +744,69 @@ label.check.off { opacity: 0.45; }
 .ledger-reason-input { width: 150px !important; }
 .pc-ledger > .sub-title { display: flex; align-items: center; gap: 6px; }
 
+/* 队伍面板：每个队员只留一条摘要；同一时间只展开一个。
+   摘要栏里的 HP/ME 可以直接改，所以不需要为了看血条逐个点开。 */
+.pc-card { padding: 0; margin: 6px 0; overflow: hidden; }
+.pc-card.dead { opacity: .68; }
+.pc-head { display: flex; flex-direction: column; }
+.pc-head-top { display: flex; align-items: flex-start; gap: 4px; padding-right: 6px; }
+.pc-head-toggle {
+  display: flex; align-items: flex-start; gap: 6px; flex: 1 1 auto; width: auto; padding: 7px 4px 3px 8px;
+  background: transparent; border: 0; border-radius: 0; color: var(--text);
+  text-align: left; white-space: normal; cursor: pointer; min-height: 0;
+}
+.pc-head-toggle:hover { background: rgba(255, 255, 255, .04); }
+.pc-head-toggle:focus-visible { outline-offset: -2px; }
+.pc-token-btn {
+  flex: none; width: 28px; height: 26px; min-height: 0; margin-top: 4px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; border-radius: 6px;
+  color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer;
+}
+.pc-token-btn:hover, .pc-token-btn:focus-visible { color: var(--accent); border-color: var(--accent); }
+.pc-token-btn.has-token { color: var(--accent); border-color: var(--line); }
+.pc-head-main { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
+.pc-head-avatar {
+  width: 26px; height: 26px; border-radius: 50%; object-fit: cover;
+  border: 1px solid var(--line); flex: none;
+}
+.pc-head-avatar-empty {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--panel2); color: var(--accent); font-weight: 700; font-size: 12px;
+}
+.pc-head-name {
+  font-weight: 600; max-width: 160px; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pc-tags { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.pc-tag {
+  font-size: 11px; line-height: 1.5; padding: 0 5px; border-radius: 8px;
+  border: 1px solid var(--line); color: var(--muted); background: var(--panel);
+}
+.pc-chevron { flex: none; width: 14px; text-align: center; color: var(--muted); font-size: 12px; padding-top: 3px; }
+
+/* 摘要栏的 HP/ME：只读血条 + 可直接改的当前/上限。 */
+.pc-vitals { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 8px 7px; }
+.pc-vital { display: flex; align-items: center; gap: 4px; flex: 1 1 140px; min-width: 0; font-size: 11px; color: var(--muted); }
+.pc-vital-label { flex: none; font-weight: 600; color: var(--muted); }
+.pc-vital .pc-bar { display: inline-block; width: 32px; height: 5px; border-radius: 3px; background: #2a2a33; overflow: hidden; flex: none; }
+.pc-vital .pc-bar-fill { display: block; height: 100%; background: var(--danger); transition: width .2s ease; }
+.pc-vital .pc-bar-fill.me { background: var(--accent2); }
+.pc-vital-inputs { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.pc-vital input { width: 36px !important; padding: 1px 2px; min-height: 20px; text-align: center; font-size: 11px; }
+.pc-vital input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+.pc-vital input[type='number']::-webkit-inner-spin-button,
+.pc-vital input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.pc-vital .badge { font-size: 10px; padding: 0 4px; line-height: 1.4; }
+.pc-body { padding: 6px 8px 10px; border-top: 1px solid var(--line); }
+.pc-danger { display: flex; justify-content: flex-end; margin-top: 10px; }
+
+/* 本场记账、视野模式、视野组：默认折起来，把首屏让给队员列表。 */
+.party-settings { margin: 8px 0 6px; }
+.party-settings > summary { color: var(--text); }
+.party-settings > summary .muted { color: var(--muted); }
+.party-settings[open] { padding-bottom: 6px; }
+
 /* 玩家端的账本入口和抽屉：不抢地图，只在底栏放一个紧凑 chip。 */
 .player-status-ledger, .player-status-squad {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
