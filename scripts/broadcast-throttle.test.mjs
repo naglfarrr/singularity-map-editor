@@ -112,8 +112,55 @@ test('只改棋子位置时发 world-patch，手停后再补完整 world', async
   assert.equal(applied.maps[0].tokens[0].x, 3);
 
   // 手停下来后仍要补完整 world，把迷雾/记忆等补齐。
-  await sleep(250);
+  await sleep(1100);
   assert.ok(opened.messages.some((x) => x.data?.type === 'world'), '停止后补发完整 world');
+});
+
+test('10 个玩家/观众时，一次移动给每人发 patch，完整 world 降到 1 秒一份', async () => {
+  api.resetPlayerBindings();
+  const w = api.emptyWorld();
+  const m = api.newMap('ten', '现实', 0, 20, 20, 'floor', false);
+  m.autoFog = false;
+  m.fog.fill(1);
+  m.tokens = Array.from({ length: 10 }, (_, i) => ({
+    id: `t${i}`, pcId: `pc${i}`, name: `角色${i}`, color: '#fff', x: 1, y: 1, facing: '东',
+  }));
+  w.party = Array.from({ length: 10 }, (_, i) => ({ id: `pc${i}`, name: `角色${i}`, tags: [], color: '#fff' }));
+  w.visionMode = 'shared';
+  w.maps = [m];
+  w.playerMapId = m.id;
+  api.replaceWorld(w);
+
+  const windows = [];
+  for (let i = 0; i < 10; i++) {
+    api.openPlayerWindow(`pc${i}`);
+    windows.push(opened);
+  }
+  api.send({ type: 'world', world: api.getWorld() });
+  await sleep(20);
+  for (const win of windows) win.messages = [];
+
+  // 连续走 10 步：patch 要扇出到 10 个窗口，但完整 world 不能跟着每步发。
+  for (let i = 0; i < 10; i++) {
+    api.update((d) => {
+      const map = d.maps.find((x) => x.id === m.id);
+      const t = map && map.tokens.find((x) => x.id === 't0');
+      if (t) t.x += 1;
+    });
+    api.broadcastWorld(api.getWorld());
+    await sleep(15);
+  }
+
+  for (const [i, win] of windows.entries()) {
+    assert.ok(win.messages.some((x) => x.data?.type === 'world-patch'), `窗口 ${i} 收到 patch`);
+    assert.ok(!win.messages.some((x) => x.data?.type === 'world'), `窗口 ${i} 移动中不补完整 world`);
+  }
+
+  // 手停后 1 秒内补最后一份，每个窗口都要拿到。
+  await sleep(1150);
+  for (const [i, win] of windows.entries()) {
+    assert.ok(win.messages.some((x) => x.data?.type === 'world'), `窗口 ${i} 停止后收到完整 world`);
+  }
 });
 
 test('world-patch 只发给上一次完整投影里看得见这枚棋子的玩家', async () => {
@@ -161,6 +208,6 @@ test('world-patch 只发给上一次完整投影里看得见这枚棋子的玩�
   assert.ok(!win2.messages.some((x) => x.data?.type === 'world-patch'), '看不见的人不收 patch');
 
   // 看不见的人靠稍后的完整 world 对齐，而不是靠 patch。
-  await sleep(250);
+  await sleep(1100);
   assert.ok(win2.messages.some((x) => x.data?.type === 'world'), '看不见的人等完整 world');
 });

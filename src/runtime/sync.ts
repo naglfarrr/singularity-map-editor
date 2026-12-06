@@ -83,8 +83,10 @@ const moveRates = new Map<string, { windowStart: number; count: number }>();
 const DICE_RATE_MAX = 10;
 const DICE_RATE_WINDOW_MS = 1000;
 const diceRates = new Map<string, { windowStart: number; count: number }>();
-/** 移动补丁发完后，定期补一份完整 world，把迷雾、记忆、其他角色和线索补齐。 */
-const MOVE_SETTLE_MS = 200;
+/** 移动补丁发完后，定期补一份完整 world，把迷雾、记忆、其他角色和线索补齐。
+ *  10 个玩家/观众时，200ms 一份等于每秒 50 份完整 world；大图会直接把上行打满。
+ *  这里放宽到 1 秒，手停后仍然会补最后一份。 */
+const MOVE_SETTLE_MS = 1000;
 /** 正在广播的媒体；只在这个 binding 的 world 之外额外允许这一个 key。 */
 let broadcastAsset: { key: string; mime: string; size: number } | null = null;
 /** 每条绑定的在途 asset 账本；重连/清空换新实例，旧 serve 还不到新账上。 */
@@ -1136,11 +1138,11 @@ export function pushFocus() {
 }
 
 let timer: number | undefined;
-/** 连续移动时攒着的最新世界；广播按固定间隔发，不能每来一次更新就把 60ms 往后推。 */
+/** 连续移动时攒着的最新世界；广播按固定间隔发，不能每来一次更新就把 100ms 往后推。 */
 let pendingWorld: World | null = null;
 let lastBroadcastAt = 0;
-/** 50ms 一帧，既不会把每步都推一遍，也不会在连续按键时永远发不出去。 */
-const BROADCAST_MIN_GAP_MS = 50;
+/** 100ms 一帧，既不会把每步都推一遍，也不会在连续按键时永远发不出去。 */
+const BROADCAST_MIN_GAP_MS = 100;
 let settleTimer: number | undefined;
 let settleWorld: World | null = null;
 
@@ -1235,7 +1237,7 @@ function clearSettleTimer(): void {
   settleWorld = null;
 }
 
-/** 移动期间每 200ms 补一份完整 world，把迷雾、记忆、其他角色和线索补齐。 */
+/** 移动期间每 1s 补一份完整 world，把迷雾、记忆、其他角色和线索补齐。 */
 function scheduleSettleWorld(w: World): void {
   settleWorld = w;
   if (settleTimer !== undefined) return; // 连续移动时也有固定节奏，不无限往后推

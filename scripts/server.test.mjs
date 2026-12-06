@@ -60,6 +60,7 @@ function connect(url) {
 
 const envelope = (type, requestId, extra = {}) => ({ v: 2, type, requestId, ...extra });
 const seat = (id, label = id) => ({ id, label });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function setup(options = {}) {
   const server = await startServer({
@@ -134,6 +135,42 @@ test('转发：建房、查码、选座加入、双向 relay、断线、重连�
   const playerClosed = await again.next('room.closed');
   assert.equal(playerClosed.payload.reason, 'host-closed');
   assert.equal(server.rooms.size(), 0);
+});
+
+test('主持端 fan-out 有独立额度；玩家连接仍按 60 条/秒限流', async () => {
+  const { url } = await setup();
+  const host = await connect(url);
+  const created = await createRoom(host);
+  const { roomId, hostToken, code } = created.payload;
+  const player = await connect(url);
+  player.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
+  const joined = await player.next('room.joined');
+  await host.next('peer.joined');
+  const binding = joined.payload.binding;
+
+  // 10 个玩家/观众时，主持端每秒要发几十到几百条 relay；不能按普通客户端的 60 条限。
+  for (let i = 0; i < 100; i++) {
+    host.send(envelope('room.relay', `h-fan-${i}`, {
+      roomId, token: hostToken, to: binding,
+      payload: { type: 'world-patch', moves: [{ id: 't1', x: i, y: 1 }] },
+    }));
+  }
+  await sleep(100);
+  assert.equal(
+    host.messages.filter((m) => m.type === 'error' && m.payload?.code === 'rate-limit').length,
+    0,
+    '主持端 fan-out 不应被 60 条/秒掐掉',
+  );
+  assert.equal(player.messages.filter((m) => m.type === 'room.relay').length, 100);
+
+  // 玩家仍然是普通客户端：超过 60 条/秒要收到 rate-limit。
+  for (let i = 0; i < 61; i++) {
+    player.send(envelope('room.relay', `p-fan-${i}`, {
+      roomId, token: joined.payload.playerToken, payload: { type: 'move', dx: 1, dy: 0 },
+    }));
+  }
+  await sleep(100);
+  assert.ok(player.messages.some((m) => m.type === 'error' && m.payload?.code === 'rate-limit'));
 });
 
 test('坏凭据/坏信封/错角色都要回 error', async () => {
@@ -272,6 +309,17 @@ test('手动释放席位：玩家被通知并关连接，席位回到未占用',
   guest.send(envelope('room.lookup', 'g1', { code }));
   const lobby = await guest.next('room.lobby');
   assert.equal(lobby.payload.seats[0].taken, false);
+});
+
+test('服务器协商 permessage-deflate，完整 world 走压缩', async () => {
+  const { url } = await setup();
+  const ws = new WsSocket(url, { perMessageDeflate: true });
+  await new Promise((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  assert.match(ws.extensions, /permessage-deflate/);
+  ws.close();
 });
 
 test('/health 活着，未知路径 404', async () => {
