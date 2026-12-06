@@ -127,7 +127,8 @@ request.on('upgrade', (res, upgradedSocket, head) => {
   socket.on('data', (chunk) => { buffer = consume(Buffer.concat([buffer, chunk])); });
   socket.on('error', (error) => finish(1, `smoke: socket error: ${error.message}`));
   socket.on('close', () => finish(1, 'smoke: closed before room.created'));
-  sendText(JSON.stringify({ v: 1, type: 'room.create', requestId: 'smoke' }));
+  // 服务器协议已升到 v2；建房必须带席位名单（空房间也合法）。
+  sendText(JSON.stringify({ v: 2, type: 'room.create', requestId: 'smoke', payload: { seats: [] } }));
   if (buffer.length) buffer = consume(buffer);
 });
 

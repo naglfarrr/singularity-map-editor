@@ -9,6 +9,12 @@ import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const host = 'http://localhost:5178', player = 'http://localhost:5179';
+test('部署冒烟用当前协议的建房信封', async () => {
+  const smoke = await readFile(join(root, 'deploy', 'smoke.mjs'), 'utf8');
+  assert.match(smoke, /v:\s*2/);
+  assert.match(smoke, /type:\s*'room\.create'/);
+  assert.match(smoke, /payload:\s*\{\s*seats:\s*\[\]\s*\}/);
+});
 test('single-file build opened from file:// can still push the world to its player window', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ts-file-'));
   try {
