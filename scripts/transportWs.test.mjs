@@ -17,11 +17,11 @@ class FakeSocket {
   }
   send(e) { this.sent.push(e); return e.requestId || 'x'; }
   emit(e) { for (const fn of [...this.listeners]) fn(e); }
-  emitClose(reason) { for (const fn of [...this.closeListeners]) fn(reason); }
-  close() { this.closed = true; this.open = false; this.emitClose('closed'); }
+  emitClose(reason, code) { for (const fn of [...this.closeListeners]) fn(reason, code); }
+  close() { this.closed = true; this.open = false; this.emitClose('closed', 1000); }
 }
 const msg = (type, seq) => ({ type, seq, __ts: 'ts-map', from: 's', inst: 'i', born: 1 });
-const env = (type, payload, extra = {}) => ({ v: 1, type, requestId: 'r', payload, ...extra });
+const env = (type, payload, extra = {}) => ({ v: 2, type, requestId: 'r', payload, ...extra });
 
 // WsTransport 只 import 了协议和 messages，不碰 window；直接用 tsx 源码不方便，这里走构建。
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -46,12 +46,12 @@ test('host ws transport：peer.joined 认人，定向 relay，from 只信服务�
   const joined = [];
   const t = createWsTransport({
     role: 'host', socket, roomId: 'room', token: 'host-token',
-    onPeerJoined: (binding, inviteId) => joined.push({ binding, inviteId }),
+    onPeerJoined: (binding, info) => joined.push({ binding, ...info }),
   });
   const got = [];
   t.onMessage((m, meta) => got.push({ m, meta }));
-  socket.emit(env('peer.joined', { binding: 'b1', inviteId: 'inv1' }));
-  assert.deepEqual(joined, [{ binding: 'b1', inviteId: 'inv1' }]);
+  socket.emit(env('peer.joined', { binding: 'b1', role: 'player', seatId: 's1' }));
+  assert.deepEqual(joined, [{ binding: 'b1', role: 'player', seatId: 's1' }]);
   assert.equal(t.hasPeer('b1'), true);
   assert.equal(t.sendToPeer('b1', msg('world', '1')), true);
   assert.deepEqual(socket.sent.at(-1), {
@@ -71,11 +71,11 @@ test('host ws transport：peer.joined 认人，定向 relay，from 只信服务�
 test('socket 自己断掉时 WsTransport 也通知 UI，主动 close 不重复通知', () => {
   const socket = new FakeSocket();
   const closed = [];
-  const t = createWsTransport({ role: 'host', socket, roomId: 'room', token: 't', onClosed: (r) => closed.push(r) });
-  socket.emitClose('network');
-  assert.deepEqual(closed, ['network']);
+  const t = createWsTransport({ role: 'host', socket, roomId: 'room', token: 't', onSocketClosed: (r, code) => closed.push([r, code]) });
+  socket.emitClose('network', 4000);
+  assert.deepEqual(closed, [['network', 4000]]);
   t.close();
-  assert.deepEqual(closed, ['network']);
+  assert.deepEqual(closed, [['network', 4000]]);
 });
 
 test('player ws transport：回主持不带 to，只认 host 来源', () => {
@@ -100,7 +100,7 @@ test('player ws transport：回主持不带 to，只认 host 来源', () => {
 test('线上 room.closed 会通知关房，但不会把业务消息漏过去', () => {
   const socket = new FakeSocket();
   const closed = [];
-  const t = createWsTransport({ role: 'player', socket, roomId: 'room', token: 't', onClosed: (r) => closed.push(r) });
+  const t = createWsTransport({ role: 'player', socket, roomId: 'room', token: 't', onRoomClosed: (r) => closed.push(r) });
   const got = [];
   t.onMessage((m) => got.push(m));
   socket.emit(env('room.closed', { reason: 'host-disconnected' }));

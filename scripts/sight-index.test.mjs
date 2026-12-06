@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -14,8 +14,8 @@ await build({
   stdin: { contents: `export * from './src/scene/sightIndex'; export * from './src/scene/sight'; export { architectureGeometry } from './src/scene/architecture';`, resolveDir: root },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
 });
-const { sightCtxFor, sightCacheSize, visionOf, partyVisionOf, eyeHeight, wallSightSum, wallSightSumIndexed, buildWallIndex } = await import(bundle);
-const { architectureGeometry } = await import(bundle);
+const { sightCtxFor, sightCacheSize, visionOf, partyVisionOf, eyeHeight, wallSightSum, wallSightSumIndexed, buildWallIndex } = await import(pathToFileURL(bundle).href);
+const { architectureGeometry } = await import(pathToFileURL(bundle).href);
 after(() => rm(temp, { recursive: true, force: true }));
 
 const world = {

@@ -21,7 +21,7 @@ import { FlowPanel } from './components/FlowPanel';
 import { PartyPanel } from './components/PartyPanel';
 import { NpcPanel } from './components/NpcPanel';
 import { MediaDock, MediaPanel } from './components/MediaPanel';
-import { PlayerView } from './components/PlayerView';
+import { RoomEntry } from './components/RoomEntry';
 import { OnlinePanel } from './components/OnlinePanel';
 import { Splitter, usePanel } from './components/Splitter';
 import { useModalEscape } from './components/useModalEscape';
@@ -50,7 +50,7 @@ const TABS: Record<Mode, [Tab, string][]> = {
 };
 
 export default function App() {
-  return isPlayerEntry() ? <PlayerView /> : <Editor />;
+  return isPlayerEntry() ? <RoomEntry /> : <Editor />;
 }
 
 function deleteSelection() {

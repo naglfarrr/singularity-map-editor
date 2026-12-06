@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -26,7 +26,7 @@ export { clipArchitecture, architectureGeometry } from './src/scene/architecture
   },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
 });
-const { produce, withVision, syncMemory, narrowTerrainMemoryPlan, diffWorld, planVision, emptyWorld, newMap, clipArchitecture, architectureGeometry } = await import(bundle);
+const { produce, withVision, syncMemory, narrowTerrainMemoryPlan, diffWorld, planVision, emptyWorld, newMap, clipArchitecture, architectureGeometry } = await import(pathToFileURL(bundle).href);
 after(() => rm(temp, { recursive: true, force: true }));
 
 function mkWorld(mode = 'shared') {

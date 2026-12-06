@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { World } from '../core/types';
 import { MapCanvas } from './MapCanvas';
 import { PlayerMediaOverlay, requestPlayMedia, type PlayerMedia } from './PlayerView';
-import { ensureOnlinePlayer, onlinePlayerInfo, onOnlinePlayerClosed } from '../runtime/onlineRoom';
+import { ensureOnlinePlayer, onlinePlayerInfo, onOnlinePlayerClosed, onOnlinePlayerLink, setOnlineSpectatorTarget, type PlayerLink } from '../runtime/onlineRoom';
 import { listenAsPlayer, send, type SyncMsg } from '../runtime/sync';
 import { applyMediaIndex, mediaChanged, mediaIsRemote } from '../runtime/media';
 import { assetKeyOf, createAssetReceiver, isAssetMessage, type AssetReceiver } from '../runtime/assets';
@@ -22,6 +22,7 @@ export function SpectatorView() {
   const [armed, setArmed] = useState(false);
   const [online, setOnline] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [link, setLink] = useState<PlayerLink>({ status: 'closed', hostOnline: false });
   const assets = useRef<AssetReceiver | null>(null);
 
   useEffect(() => onOnlinePlayerClosed((reason) => {
@@ -30,6 +31,7 @@ export function SpectatorView() {
     setWorld(null); setMedia(null); setViewing(null); setRoster([]);
     setJoinError(`房间已关闭：${reason}`);
   }), []);
+  useEffect(() => onOnlinePlayerLink(setLink), []);
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -78,12 +80,27 @@ export function SpectatorView() {
         });
         assets.current = receiver;
         setOnline(isOnline);
-        if (!isOnline) { setJoinError('观众端需要线上房间的邀请链接。'); return; }
+        if (!isOnline) { setJoinError('观众端需要先凭房间码进入线上房间。'); return; }
         off = listenAsPlayer(handle, { online: true, binding: onlinePlayerInfo()?.binding });
       })
       .catch((e) => { if (!cancelled) setJoinError(e instanceof Error ? e.message : '线上房间连不上'); });
     return () => { cancelled = true; off?.(); assets.current?.reset(); assets.current = null; applyMediaIndex(null); };
   }, []);
+
+  // 重连/刷新后回到原来跟随的角色；没有记录就默认第一个。
+  useEffect(() => {
+    if (!online || !roster.length) return;
+    const saved = onlinePlayerInfo()?.viewPcId;
+    // 本机保存的跟随对象优先：主持刷新后可能先按默认目标推了一份世界。
+    // 用户手动切换时 setOnlineSpectatorTarget 已经同步保存，所以这里不会把新选择改回去。
+    const target = saved && roster.some((p) => p.id === saved)
+      ? saved
+      : viewing && roster.some((p) => p.id === viewing) ? viewing : roster[0]?.id;
+    if (!target || target === viewing) return;
+    setViewing(target);
+    setOnlineSpectatorTarget(target);
+    send({ type: 'spectate', pcId: target });
+  }, [online, roster, viewing]);
 
   const map = world?.maps.find((m) => m.id === world.playerMapId);
   const followToken = map?.tokens.find((t) => t.pcId === viewing);
@@ -94,10 +111,16 @@ export function SpectatorView() {
 
   return (
     <div className="player spectator">
+      {online && link.status === 'reconnecting' && (
+        <div className="online-banner">网络断了，正在重连……观众身份还保留着。</div>
+      )}
+      {online && link.status === 'online' && !link.hostOnline && (
+        <div className="online-banner soft">主持端暂时离线，正在等他回来……</div>
+      )}
       {map
         ? <MapCanvas world={world!} map={map} mode="player" playerNumbers={false} viewer={undefined} follow={followToken?.id} />
         : <div className="player-wait">
-          <div>{joinError ?? (online ? '观众端已连上，等待主持端推送画面……' : '观众端已就绪。请用主持端生成的观众邀请链接打开。')}</div>
+          <div>{joinError ?? (online ? '观众端已连上，等待主持端推送画面……' : '观众端已就绪。请用主持端给的房间码或观众链接打开。')}</div>
         </div>}
 
       {map && (
@@ -105,7 +128,11 @@ export function SpectatorView() {
           <span className="spectator-badge">观众</span>
           <label>
             跟随
-            <select value={viewing ?? ''} onChange={(e) => { setViewing(e.target.value); send({ type: 'spectate', pcId: e.target.value }); }}>
+            <select value={viewing ?? ''} onChange={(e) => {
+              setViewing(e.target.value);
+              setOnlineSpectatorTarget(e.target.value);
+              send({ type: 'spectate', pcId: e.target.value });
+            }}>
               {options.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>

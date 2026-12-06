@@ -20,7 +20,7 @@ async function main() {
   const skipOpen = process.argv.includes('--no-open');
 
   // AI 网关只在本机地址上生效（网关自己会拒绝非 localhost 的 Host）。
-  // 主持人页面用 127.0.0.1 打开，直连 AI 可用；邀请链接写死局域网地址，玩家照样能进。
+  // 主持人页面用 127.0.0.1 打开，直连 AI 可用；玩家链接写死局域网地址，玩家照样能进。
   const aiHandlers = [];
   mountAIGateway({ use(fn) { aiHandlers.push(fn); } }, { token: randomBytes(32).toString('hex') });
   const beforeRequest = (req, res) => {
@@ -38,20 +38,20 @@ async function main() {
   const lan = Object.values(networkInterfaces()).flat()
     .filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address);
   const lanOrigin = lan[0] ? `http://${lan[0]}:${port}` : null;
-  // 主持人页在本机 127.0.0.1，邀请链接必须写局域网地址玩家才打得开。
-  // 公网部署时用 PLAYER_ORIGIN=https://域名 覆盖，邀请链接才会带域名。
-  const inviteOrigin = process.env.PLAYER_ORIGIN || lanOrigin;
+  // 主持人页在本机 127.0.0.1，玩家链接必须写局域网地址玩家才打得开。
+  // 公网部署时用 PLAYER_ORIGIN=https://域名 覆盖，玩家链接才会带域名。
+  const playerOrigin = process.env.PLAYER_ORIGIN || lanOrigin;
   const server = await startServer({
     port, host: '0.0.0.0', appHtmlPath: html, assetsDir: assets, beforeRequest,
-    ...(inviteOrigin ? { playerOrigin: inviteOrigin } : {}),
+    ...(playerOrigin ? { playerOrigin } : {}),
   });
   const host = `http://127.0.0.1:${server.port}`;
 
   console.log('');
   console.log(`  线上带团已启动。主持人用这个本机地址：${host}`);
   console.log('  主持人：浏览器打开本机地址 → 「线上房间」→ 开一个线上房间（这个页面直连 AI 可用）');
-  if (lanOrigin) console.log(`  玩家  ：同一局域网的地址是 ${lanOrigin}；主持人发一次性邀请链接就行`);
-  console.log('  玩家页面不要直接发给玩家打开，邀请链接才带房间和视野。');
+  if (lanOrigin) console.log(`  玩家  ：同一局域网的地址是 ${lanOrigin}；主持人在「线上房间」里发房间码或玩家链接`);
+  console.log('  玩家凭房间码加入：打开玩家链接后选角色，或点「成为观众」。');
   console.log('  关掉：Ctrl+C');
   console.log('');
 

@@ -267,7 +267,7 @@ test('asset 账本随连接换代：reset/换工程清空，register 换新账�
   const mediaPanel = await readFile(join(root, 'src/components/MediaPanel.tsx'), 'utf8');
   const assets = await readFile(join(root, 'src/runtime/assets.ts'), 'utf8');
   assert.match(sync, /resetPlayerBindings[\s\S]{0,500}assetSessions\.clear\(\)/);
-  const reset = sync.split('export function resetPlayerBindings')[1].split('/** 线上邀请')[0];
+  const reset = sync.split('export function resetPlayerBindings')[1].split('export function registerOnlinePlayer')[0];
   assert.match(reset, /clearPlayerBindings\(\)/);
   assert.match(reset, /assetSessions\.clear\(\)/);
   // reset 和 drop 都必须清排队请求，否则断线/换房间后队列会留到下一次事件。
@@ -306,7 +306,7 @@ test('asset 账本随连接换代：reset/换工程清空，register 换新账�
   assert.match(sync, /function stopAssetRateTickIfIdle\(\): void \{[\s\S]{0,160}clearTimeout\(assetRateTimer\)/);
   assert.match(sync, /function endAssetFlow[\s\S]{0,320}stopAssetRateTickIfIdle\(\)/);
   assert.match(sync, /if \(assetFlows\.size \|\| assetRateTimer === undefined\) return;/);
-  assert.equal((sync.match(/stopAssetRateTickIfIdle\(\)/g) ?? []).length, 6, 'end/reset/换工程/drop/register 都要清空闲 ticker');
+  assert.equal((sync.match(/stopAssetRateTickIfIdle\(\)/g) ?? []).length, 8, 'end/reset/换工程/drop/register/离线/释放都要清空闲 ticker');
   assert.match(sync, /export function resetPlayerBindings\(\): void \{[\s\S]{0,600}stopAssetRateTickIfIdle\(\)/);
   assert.match(sync, /assetFlows\.clear\(\); clearAssetRequestQueues\(\); stopAssetRateTickIfIdle\(\)/);
   assert.match(sync, /function dropPlayerAssets\(binding: string\): void \{[\s\S]{0,400}stopAssetRateTickIfIdle\(\)/);

@@ -1,15 +1,17 @@
-// 转发型 WebSocket 服务器：房间、邀请、绑定、reconnect、relay。
+// 转发型 WebSocket 服务器：房间码、席位、绑定、reconnect、主持端宽限、relay。
 // 不解析 payload 里的 world，不算规则，不落盘。
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocketServer, WebSocket as WsSocket } from 'ws';
 import {
-  PROTOCOL_VERSION, clientCanSend, isEnvelope, relayShapeOk,
-  type ClientRole, type Envelope, type EnvelopeType, type ErrorPayload,
+  PROTOCOL_VERSION, clientCanSend, isEnvelope, isRoomSeatsPayload,
+  lobbySeats, relayShapeOk,
+  type ClientRole, type Envelope, type EnvelopeType, type ErrorPayload, type HostPlayerInfo,
+  type SeatMeta,
 } from '../src/protocol';
-import { RoomService } from './rooms';
+import { RoomService, normalizeRoomCode } from './rooms';
 
 export interface ServerOptions {
   port?: number;
@@ -25,7 +27,13 @@ export interface ServerOptions {
   allowedOrigins?: string[];
   now?: () => number;
   roomTtlMs?: number;
+  /** 主持端断开后保留房间/席位的时间。 */
+  hostGraceMs?: number;
+  /** 玩家离线多久后自动释放席位。 */
+  seatOfflineTtlMs?: number;
+  roomCodeLength?: number;
   sweepIntervalMs?: number;
+  heartbeatIntervalMs?: number;
   maxMessageBytes?: number;
   maxRooms?: number;
   maxConnections?: number;
@@ -40,7 +48,7 @@ export interface StartedServer {
   rooms: RoomService;
   port: number;
   listening: Promise<void>;
-  /** 手动跑一次过期清理；测试和运维用。 */
+  /** 手动跑一次过期清理；测试和运维用。返回关掉的房间数。 */
   sweep: () => number;
   close: () => Promise<void>;
 }
@@ -51,7 +59,7 @@ interface Conn {
   roomId?: string;
   token?: string;
   binding?: string;
-  /** 握手时的 Host 头：邀请链接按它拼，跨机才能给出局域网地址而不是 localhost。 */
+  /** 握手时的 Host 头：玩家页地址按它拼，跨机才能给出局域网地址而不是 localhost。 */
   httpHost?: string;
   proto?: string;
   /** 被同 binding 的新连接替换掉：旧连接关掉时不再发 peer.left。 */
@@ -59,6 +67,7 @@ interface Conn {
   createdAt: number;
   windowStart: number;
   windowCount: number;
+  alive: boolean;
 }
 
 interface RoomConns {
@@ -72,31 +81,57 @@ const DEFAULT_ORIGINS = [
   'http://localhost:5178', 'http://localhost:5179',
   'http://127.0.0.1:5178', 'http://127.0.0.1:5179',
 ];
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const newToken = () => randomBytes(24).toString('base64url');
 const newRoomId = () => randomBytes(6).toString('base64url');
-const newInviteId = () => randomBytes(6).toString('base64url');
 const newBinding = () => randomBytes(9).toString('base64url');
+const newRoomCode = (length: number): string => {
+  let out = '';
+  for (let i = 0; i < length; i++) out += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return out;
+};
 
 const envelope = (type: EnvelopeType, requestId: string, extra: Partial<Envelope> = {}): Envelope => ({
   v: PROTOCOL_VERSION, type, requestId, ...extra,
 });
 
 const errorPayload = (code: string, message: string): ErrorPayload => ({ code, message });
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** 环境变量写错时退回默认值，别让 NaN 把房间码循环或定时器弄死。 */
+const positiveNumber = (value: unknown, fallback: number): number => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+/** 宽限/过期时间允许配 0（测试里等于立即过期），只拒绝 NaN/负数。 */
+const nonNegativeNumber = (value: unknown, fallback: number): number => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
 
 export function createServer(options: ServerOptions = {}): StartedServer {
-  const rooms = new RoomService({ now: options.now, ttlMs: options.roomTtlMs });
   const roomConns = new Map<string, RoomConns>();
-  // 不填 playerOrigin 就不写死地址：邀请链接按握手时的 Host 拼，玩家在别的电脑上也能打开。
+  // 不填 playerOrigin 就不写死地址：玩家页地址按握手时的 Host 拼，玩家在别的电脑上也能打开。
   const playerOrigin = options.playerOrigin ?? process.env.PLAYER_ORIGIN ?? null;
   const publicPath = options.publicPath ?? '/p/';
   const envOrigins = process.env.ALLOWED_ORIGINS?.split(',').map((s) => s.trim()).filter(Boolean) ?? [];
   const allowedOrigins = options.allowedOrigins ?? (envOrigins.length ? envOrigins : DEFAULT_ORIGINS);
   const allowNoOrigin = options.allowNoOrigin ?? (process.env.ALLOW_NO_ORIGIN === '1' || process.env.NODE_ENV !== 'production');
-  const maxMessageBytes = options.maxMessageBytes ?? Number(process.env.MAX_MESSAGE_BYTES ?? 8 * 1024 * 1024);
-  const maxRooms = options.maxRooms ?? Number(process.env.MAX_ROOMS ?? 1000);
-  const maxConnections = options.maxConnections ?? Number(process.env.MAX_CONNECTIONS ?? 2000);
+  const maxMessageBytes = positiveNumber(options.maxMessageBytes ?? process.env.MAX_MESSAGE_BYTES, 8 * 1024 * 1024);
+  const maxRooms = positiveNumber(options.maxRooms ?? process.env.MAX_ROOMS, 1000);
+  const maxConnections = positiveNumber(options.maxConnections ?? process.env.MAX_CONNECTIONS, 2000);
+  const hostGraceMs = nonNegativeNumber(options.hostGraceMs ?? process.env.HOST_GRACE_MS, 3 * 60 * 1000);
+  const seatOfflineTtlMs = nonNegativeNumber(options.seatOfflineTtlMs ?? process.env.SEAT_OFFLINE_TTL_MS, 10 * 60 * 1000);
+  const roomTtlMs = nonNegativeNumber(options.roomTtlMs ?? process.env.ROOM_TTL_MS, 12 * 60 * 60 * 1000);
+  const roomCodeLength = Math.max(4, Math.min(12, Math.floor(positiveNumber(options.roomCodeLength ?? process.env.ROOM_CODE_LENGTH, 6))));
+  const rooms = new RoomService({
+    now: options.now,
+    ttlMs: roomTtlMs,
+    hostGraceMs,
+    seatOfflineTtlMs,
+  });
   const sweepIntervalMs = options.sweepIntervalMs ?? 60_000;
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 30_000;
 
   // 页面在启动时读进内存：单文件 HTML 就是全部前端，没有构建期依赖。
   const appHtml = options.appHtmlPath && existsSync(options.appHtmlPath)
@@ -125,7 +160,6 @@ export function createServer(options: ServerOptions = {}): StartedServer {
   const http = createHttpServer((req, res) => {
     if (options.beforeRequest?.(req, res)) return;
     const url = new URL(req.url ?? '/', 'http://placeholder');
-    // 路径要解码：中文文件名（示例工程、媒体）都是百分号编码过来的。
     let path: string;
     try { path = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end(); return; }
     if (path === '/health') {
@@ -155,10 +189,7 @@ export function createServer(options: ServerOptions = {}): StartedServer {
     maxPayload: maxMessageBytes,
     verifyClient: (info, done) => {
       const origin = info.origin;
-      // 非浏览器客户端没有 Origin：开发/测试放行，生产必须显式给 ALLOWED_ORIGINS 或 allowNoOrigin。
       if (!origin) return done(allowNoOrigin);
-      // 页面也是这台服务器发的：源的主机名跟握手 Host 一样就放行。
-      // 跨机时 Host 是局域网地址（192.168.x.x:8787），玩家浏览器报的 Origin 也是它。
       const host = info.req.headers.host;
       try { if (host && new URL(origin).host === host) return done(true); } catch { /* 不合法就当配置检查 */ }
       done(allowedOrigins.includes(origin));
@@ -181,9 +212,15 @@ export function createServer(options: ServerOptions = {}): StartedServer {
     return entry;
   };
 
-  const notifyHost = (room: string, msg: Envelope) => {
-    const host = roomConns.get(room)?.host;
+  const notifyHost = (roomId: string, msg: Envelope) => {
+    const host = roomConns.get(roomId)?.host;
     if (host) send(host, msg);
+  };
+
+  const notifyPlayers = (roomId: string, msg: Envelope) => {
+    const entry = roomConns.get(roomId);
+    if (!entry) return;
+    for (const player of entry.players.values()) send(player, msg);
   };
 
   const bindRoom = (conn: Conn, id: string) => {
@@ -201,17 +238,50 @@ export function createServer(options: ServerOptions = {}): StartedServer {
     if (conn.binding && entry.players.get(conn.binding) === conn) entry.players.delete(conn.binding);
   };
 
+  const dropPlayerConn = (conn: Conn | undefined, seatId: string, reason: string, requestId: string) => {
+    if (!conn) return;
+    send(conn, envelope('room.seat.released', requestId, {
+      roomId: conn.roomId, payload: { seatId, reason },
+    }));
+    conn.replaced = true; // 关掉时不再发 peer.left
+    unbindRoom(conn); // 先按 binding 从房间连接表里摘掉，再清凭据
+    conn.binding = undefined;
+    conn.token = undefined;
+    try { conn.ws.close(4002, reason); } catch { /* closed */ }
+  };
+
+  const dropAll = (roomId: string, reason: string, requestId: string) => {
+    const entry = roomConns.get(roomId);
+    for (const player of entry?.players.values() ?? []) {
+      send(player, envelope('room.closed', requestId, { roomId, payload: { reason } }));
+      player.replaced = true;
+      try { player.ws.close(4003, reason); } catch { /* closed */ }
+    }
+    if (entry?.host) {
+      send(entry.host, envelope('room.closed', requestId, { roomId, payload: { reason } }));
+      entry.host.replaced = true;
+      try { entry.host.ws.close(4003, reason); } catch { /* closed */ }
+    }
+    roomConns.delete(roomId);
+  };
+
+  const joinUrlFor = (conn: Conn, code: string): string => {
+    const base = playerOrigin
+      ? playerOrigin.replace(/\/$/, '')
+      : (conn.httpHost ? `${conn.proto ?? 'http'}://${conn.httpHost}` : 'http://localhost:8787');
+    const path = playerOrigin ? '' : publicPath;
+    return `${base}${path}?view=player&room=${encodeURIComponent(code)}`;
+  };
+
   const handle = (conn: Conn, raw: unknown) => {
     if (!isEnvelope(raw)) {
-      sendError(conn, '0', 'bad-envelope', '信封不合法');
+      sendError(conn, '0', 'bad-envelope', '信封不合法或版本过旧');
       return;
     }
     const msg = raw;
     const requestId = msg.requestId;
-    // from 只由服务器下行填；客户端上行带 from 一律不认。
     if (msg.from !== undefined) return sendError(conn, requestId, 'bad-envelope', '客户端不能带 from');
 
-    // 速率限制：粗粒度，够挡住刷屏；不是安全边界。
     const now = Date.now();
     if (now - conn.windowStart > RATE_WINDOW_MS) { conn.windowStart = now; conn.windowCount = 0; }
     if (++conn.windowCount > RATE_MAX) {
@@ -221,40 +291,90 @@ export function createServer(options: ServerOptions = {}): StartedServer {
 
     if (conn.replaced) return sendError(conn, requestId, 'replaced', '这条连接已被重连替换');
 
-    // 角色未定时只允许建房/加入/重连。
+    // 角色未定时只允许建房/查房/加入/重连/主持恢复。
     if (!conn.role) {
       if (msg.type === 'room.create') {
         if (msg.roomId) return sendError(conn, requestId, 'bad-request', '建房不带 roomId');
         if (rooms.size() >= maxRooms) return sendError(conn, requestId, 'room-limit', '服务器房间满了');
+        if (!isRoomSeatsPayload(msg.payload)) return sendError(conn, requestId, 'bad-request', '建房要带席位名单');
+        const seats = msg.payload.seats as SeatMeta[];
         let id = newRoomId();
         let hostToken = newToken();
-        while (!rooms.create(id, hostToken)) { id = newRoomId(); hostToken = newToken(); }
+        let code = newRoomCode(roomCodeLength);
+        let tries = 0;
+        while (rooms.hasCode(code) && tries++ < 100) code = newRoomCode(roomCodeLength);
+        while (!rooms.create(id, code, hostToken, seats)) {
+          id = newRoomId(); hostToken = newToken(); code = newRoomCode(roomCodeLength);
+        }
         conn.role = 'host'; conn.roomId = id; conn.token = hostToken;
         bindRoom(conn, id);
-        send(conn, envelope('room.created', requestId, { roomId: id, payload: { roomId: id, hostToken } }));
-        return;
-      }
-      if (msg.type === 'room.join') {
-        if (!msg.roomId || !msg.token) return sendError(conn, requestId, 'bad-request', '加入要 roomId + inviteToken');
-        const binding = newBinding();
-        const playerToken = newToken();
-        const result = rooms.join(msg.roomId, msg.token, binding, playerToken);
-        if (!result.ok) return sendError(conn, requestId, 'join-failed', result.reason);
-        conn.role = 'player'; conn.roomId = msg.roomId; conn.token = playerToken; conn.binding = binding;
-        bindRoom(conn, msg.roomId);
-        send(conn, envelope('room.joined', requestId, { roomId: msg.roomId, payload: { binding, playerToken } }));
-        notifyHost(msg.roomId, envelope('peer.joined', requestId, {
-          roomId: msg.roomId, payload: { inviteId: result.inviteId, binding },
+        const state = rooms.peek(id)!;
+        send(conn, envelope('room.created', requestId, {
+          roomId: id,
+          payload: { roomId: id, code: state.code, hostToken, joinUrl: joinUrlFor(conn, state.code) },
         }));
         return;
       }
+
+      if (msg.type === 'room.lookup') {
+        const code = normalizeRoomCode(msg.code);
+        if (!code) return sendError(conn, requestId, 'bad-request', '要房间码');
+        const state = rooms.peekByCode(code);
+        if (!state) return sendError(conn, requestId, 'unknown-room', '房间不存在或已关闭');
+        send(conn, envelope('room.lobby', requestId, {
+          roomId: state.roomId,
+          payload: { roomId: state.roomId, code: state.code, seats: lobbySeats(state) },
+        }));
+        return;
+      }
+
+      if (msg.type === 'room.join') {
+        const code = normalizeRoomCode(msg.code);
+        if (!code) return sendError(conn, requestId, 'bad-request', '要房间码');
+        const state = rooms.peekByCode(code);
+        if (!state) return sendError(conn, requestId, 'unknown-room', '房间不存在或已关闭');
+        const p = isRecord(msg.payload) ? msg.payload : {};
+        const spectator = p.spectator === true;
+        const seatId = typeof p.seatId === 'string' && p.seatId ? p.seatId : null;
+        if (!spectator && !seatId) return sendError(conn, requestId, 'bad-request', '要选择角色或选择观众');
+        const binding = newBinding();
+        const playerToken = newToken();
+        const result = rooms.join(state.roomId, seatId, spectator, binding, playerToken);
+        if (!result.ok) {
+          const map: Record<string, [string, string]> = {
+            closed: ['room-closed', '房间已关闭'],
+            'seat-unknown': ['seat-unknown', '这个角色已经不在名单里'],
+            'seat-taken': ['seat-taken', '这个角色刚被其他人选了'],
+            invalid: ['bad-request', '加入参数不合法'],
+            'token-collision': ['join-failed', '加入失败'],
+          };
+          const [ec, em] = map[result.reason] ?? ['join-failed', '加入失败'];
+          return sendError(conn, requestId, ec, em);
+        }
+        conn.role = 'player'; conn.roomId = state.roomId; conn.token = playerToken; conn.binding = binding;
+        bindRoom(conn, state.roomId);
+        send(conn, envelope('room.joined', requestId, {
+          roomId: state.roomId,
+          payload: {
+            roomId: state.roomId, binding, playerToken,
+            role: result.role,
+            ...(result.seatId ? { seatId: result.seatId } : {}),
+            hostOnline: state.hostOnline,
+          },
+        }));
+        notifyHost(state.roomId, envelope('peer.joined', requestId, {
+          roomId: state.roomId,
+          payload: { binding, role: result.role, ...(result.seatId ? { seatId: result.seatId } : {}) },
+        }));
+        return;
+      }
+
       if (msg.type === 'room.reconnect') {
         if (!msg.roomId || !msg.token) return sendError(conn, requestId, 'bad-request', '重连要 roomId + playerToken');
         const result = rooms.reconnect(msg.roomId, msg.token);
-        if (!result) return sendError(conn, requestId, 'reconnect-failed', '重连失败');
+        if (!result) return sendError(conn, requestId, 'reconnect-failed', '会话已失效，请重新选择角色');
         const old = roomConns.get(msg.roomId)?.players.get(result.binding);
         if (old && old !== conn) {
-          // 同 binding 的新连接顶掉旧的：旧连接标死、从房间表摘掉、关掉；它的 close 不再发 peer.left。
           old.replaced = true;
           roomConns.get(msg.roomId)?.players.delete(result.binding);
           try { old.ws.close(4001, 'reconnected'); } catch { /* closed */ }
@@ -262,37 +382,121 @@ export function createServer(options: ServerOptions = {}): StartedServer {
         conn.role = 'player'; conn.roomId = msg.roomId; conn.token = msg.token; conn.binding = result.binding;
         bindRoom(conn, msg.roomId);
         send(conn, envelope('room.reconnected', requestId, {
-          roomId: msg.roomId, payload: { binding: result.binding },
+          roomId: msg.roomId,
+          payload: {
+            roomId: msg.roomId, binding: result.binding,
+            role: result.role,
+            ...(result.seatId ? { seatId: result.seatId } : {}),
+            hostOnline: result.room.hostOnline,
+          },
         }));
         notifyHost(msg.roomId, envelope('peer.joined', requestId, {
-          roomId: msg.roomId, payload: { inviteId: result.room.players[result.binding]?.inviteId ?? '', binding: result.binding },
+          roomId: msg.roomId,
+          payload: { binding: result.binding, role: result.role, ...(result.seatId ? { seatId: result.seatId } : {}) },
         }));
         return;
       }
-      return sendError(conn, requestId, 'bad-role', '先建房或加入房间');
+
+      if (msg.type === 'room.host.reconnect') {
+        if (!msg.roomId || !msg.token) return sendError(conn, requestId, 'bad-request', '主持恢复要 roomId + hostToken');
+        const state = rooms.hostReconnected(msg.roomId, msg.token);
+        if (!state) {
+          // 房间已经因宽限超时被删掉：还在房里的玩家不能干等，明确通知并断开。
+          if (!rooms.peek(msg.roomId)) dropAll(msg.roomId, 'host-timeout', requestId);
+          return sendError(conn, requestId, 'reconnect-failed', '房间已关闭或主持凭据失效');
+        }
+        const entry = roomMap(msg.roomId);
+        const old = entry.host;
+        if (old && old !== conn) {
+          old.replaced = true;
+          entry.host = conn;
+          try { old.ws.close(4001, 'host-reconnected'); } catch { /* closed */ }
+        }
+        conn.role = 'host'; conn.roomId = msg.roomId; conn.token = msg.token;
+        bindRoom(conn, msg.roomId);
+        const players: HostPlayerInfo[] = Object.values(state.players).map((p) => ({
+          binding: p.binding, role: p.role, ...(p.seatId ? { seatId: p.seatId } : {}), online: p.online,
+        }));
+        send(conn, envelope('room.host.reconnected', requestId, {
+          roomId: msg.roomId,
+          payload: { roomId: msg.roomId, code: state.code, seats: lobbySeats(state), players },
+        }));
+        notifyPlayers(msg.roomId, envelope('room.host.status', `host-online-${msg.roomId}`, {
+          roomId: msg.roomId,
+          payload: { online: true },
+        }));
+        return;
+      }
+
+      return sendError(conn, requestId, 'bad-role', '先建房、加入或恢复房间');
     }
 
     if (!clientCanSend(conn.role, msg.type)) return sendError(conn, requestId, 'not-allowed', '这个角色不能发这条消息');
 
-    if (msg.type === 'room.invite') {
+    if (msg.type === 'room.seats') {
       if (conn.role !== 'host' || msg.roomId !== conn.roomId || msg.token !== conn.token) {
-        return sendError(conn, requestId, 'not-allowed', '邀请只能由本房间主持发');
+        return sendError(conn, requestId, 'not-allowed', '名单只能由本房间主持发布');
       }
-      const id = newInviteId();
-      const secret = newToken();
-      if (!rooms.issueInvite(conn.roomId!, conn.token!, id, secret)) {
-        return sendError(conn, requestId, 'invite-failed', '邀请发不出去');
+      if (!isRoomSeatsPayload(msg.payload)) return sendError(conn, requestId, 'bad-request', '名单格式不对');
+      const result = rooms.issueSeats(conn.roomId!, conn.token!, msg.payload.seats);
+      if (!result.ok || !result.room) return sendError(conn, requestId, 'seats-failed', result.reason ?? '名单更新失败');
+      const released = result.released ?? [];
+      const entry = roomConns.get(conn.roomId!);
+      for (const rel of released) {
+        dropPlayerConn(entry?.players.get(rel.binding), rel.seatId, 'roster-removed', requestId);
       }
-      // 写死了玩家页地址就照它拼（单独部署）；没写死就用玩家此刻访问的这台机器，
-      // 跨机时那就是它的局域网 IP，而不是 localhost。
-      const base = playerOrigin
-        ? playerOrigin.replace(/\/$/, '')
-        : (conn.httpHost ? `${conn.proto ?? 'http'}://${conn.httpHost}` : 'http://localhost:8787');
-      const path = playerOrigin ? '' : publicPath;
-      const joinUrl = `${base}${path}?view=player&room=${encodeURIComponent(conn.roomId!)}&invite=${encodeURIComponent(secret)}`;
-      send(conn, envelope('room.invited', requestId, {
-        roomId: conn.roomId, payload: { inviteId: id, inviteToken: secret, joinUrl },
+      send(conn, envelope('room.seats.applied', requestId, {
+        roomId: conn.roomId,
+        payload: { seats: lobbySeats(result.room), released: released.map((r) => r.seatId) },
       }));
+      return;
+    }
+
+    if (msg.type === 'room.seat.release') {
+      if (conn.role !== 'host' || msg.roomId !== conn.roomId || msg.token !== conn.token) {
+        return sendError(conn, requestId, 'not-allowed', '释放席位只能由本房间主持做');
+      }
+      const p = isRecord(msg.payload) ? msg.payload : {};
+      const seatId = typeof p.seatId === 'string' ? p.seatId : '';
+      if (!seatId) return sendError(conn, requestId, 'bad-request', '要 seatId');
+      const result = rooms.releaseSeat(conn.roomId!, conn.token!, seatId);
+      if (!result) return sendError(conn, requestId, 'release-failed', '这个席位没有占用或房间不匹配');
+      const entry = roomConns.get(conn.roomId!);
+      dropPlayerConn(entry?.players.get(result.binding), seatId, 'released', requestId);
+      notifyHost(conn.roomId!, envelope('room.seat.released', requestId, {
+        roomId: conn.roomId, payload: { seatId, reason: 'released' },
+      }));
+      return;
+    }
+
+    if (msg.type === 'room.kick') {
+      if (conn.role !== 'host' || msg.roomId !== conn.roomId || msg.token !== conn.token) {
+        return sendError(conn, requestId, 'not-allowed', '踢人只能由本房间主持做');
+      }
+      const p = isRecord(msg.payload) ? msg.payload : {};
+      const binding = typeof p.binding === 'string' ? p.binding : '';
+      if (!binding) return sendError(conn, requestId, 'bad-request', '要 binding');
+      const result = rooms.kick(conn.roomId!, conn.token!, binding);
+      if (!result) return sendError(conn, requestId, 'kick-failed', '这个连接已经不在房间里');
+      const entry = roomConns.get(conn.roomId!);
+      const target = entry?.players.get(binding);
+      if (target) {
+        send(target, envelope('room.kicked', requestId, {
+          roomId: conn.roomId, payload: { binding, reason: 'kicked' },
+        }));
+        target.replaced = true;
+        target.binding = undefined;
+        entry?.players.delete(binding);
+        try { target.ws.close(4002, 'kicked'); } catch { /* closed */ }
+      }
+      send(conn, envelope('peer.left', requestId, {
+        roomId: conn.roomId, payload: { binding },
+      }));
+      if (result.seatId) {
+        notifyHost(conn.roomId!, envelope('room.seat.released', requestId, {
+          roomId: conn.roomId, payload: { seatId: result.seatId, reason: 'kicked' },
+        }));
+      }
       return;
     }
 
@@ -323,12 +527,8 @@ export function createServer(options: ServerOptions = {}): StartedServer {
       }
       const state = rooms.close(conn.roomId!, conn.token!);
       if (!state) return sendError(conn, requestId, 'close-failed', '关房失败');
-      const entry = roomConns.get(conn.roomId!);
       send(conn, envelope('room.closed', requestId, { roomId: conn.roomId, payload: { reason: 'host-closed' } }));
-      for (const player of entry?.players.values() ?? []) {
-        send(player, envelope('room.closed', requestId, { roomId: conn.roomId, payload: { reason: 'host-closed' } }));
-      }
-      roomConns.delete(conn.roomId!);
+      dropAll(conn.roomId!, 'host-closed', requestId);
       return;
     }
 
@@ -341,8 +541,10 @@ export function createServer(options: ServerOptions = {}): StartedServer {
       ws, createdAt: Date.now(), windowStart: Date.now(), windowCount: 0,
       httpHost: req.headers.host,
       proto: (req.headers['x-forwarded-proto'] as string | undefined) ?? ((req.socket as unknown as { encrypted?: boolean }).encrypted ? 'https' : 'http'),
+      alive: true,
     };
     conns.add(conn);
+    ws.on('pong', () => { conn.alive = true; });
     ws.on('message', (data) => {
       try { handle(conn, JSON.parse(data.toString())); } catch { sendError(conn, '0', 'bad-json', '不是 JSON'); }
     });
@@ -350,6 +552,7 @@ export function createServer(options: ServerOptions = {}): StartedServer {
       conns.delete(conn);
       const entry = conn.roomId ? roomConns.get(conn.roomId) : undefined;
       const stillBound = !!(conn.role === 'player' && conn.binding && !conn.replaced && entry?.players.get(conn.binding) === conn);
+      const wasHost = !!(conn.roomId && conn.role === 'host' && !conn.replaced && entry?.host === conn);
       unbindRoom(conn);
       if (conn.roomId && conn.role === 'player' && conn.binding && stillBound) {
         const state = rooms.playerDisconnected(conn.roomId, conn.binding);
@@ -357,13 +560,14 @@ export function createServer(options: ServerOptions = {}): StartedServer {
           roomId: conn.roomId, payload: { binding: conn.binding },
         }));
       }
-      if (conn.roomId && conn.role === 'host') {
-        rooms.close(conn.roomId, conn.token!);
-        const entry = roomConns.get(conn.roomId);
-        for (const player of entry?.players.values() ?? []) {
-          send(player, envelope('room.closed', 'host-left', { roomId: conn.roomId, payload: { reason: 'host-disconnected' } }));
+      if (conn.roomId && conn.role === 'host' && wasHost) {
+        const state = rooms.hostDisconnected(conn.roomId);
+        if (state) {
+          notifyPlayers(conn.roomId, envelope('room.host.status', 'host-offline', {
+            roomId: conn.roomId,
+            payload: { online: false, graceEndsAt: Date.now() + hostGraceMs },
+          }));
         }
-        roomConns.delete(conn.roomId);
       }
     });
     ws.on('error', () => { /* close will follow */ });
@@ -377,25 +581,39 @@ export function createServer(options: ServerOptions = {}): StartedServer {
   });
 
   const sweepRooms = (): number => {
-    const gone = rooms.sweep();
-    for (const id of gone) {
-      const entry = roomConns.get(id);
-      for (const player of entry?.players.values() ?? []) {
-        send(player, envelope('room.closed', `expired-${id}`, { roomId: id, payload: { reason: 'expired' } }));
-      }
-      if (entry?.host) send(entry.host, envelope('room.closed', `expired-${id}`, { roomId: id, payload: { reason: 'expired' } }));
-      roomConns.delete(id);
+    const result = rooms.sweep();
+    for (const gone of result.closed) {
+      dropAll(gone.roomId, gone.reason, `sweep-${gone.roomId}`);
     }
-    return gone.length;
+    for (const rel of result.released) {
+      const entry = roomConns.get(rel.roomId);
+      notifyHost(rel.roomId, envelope('room.seat.released', `offline-${rel.binding}`, {
+        roomId: rel.roomId, payload: { seatId: rel.seatId, reason: 'offline-timeout' },
+      }));
+      const target = entry?.players.get(rel.binding);
+      if (target) dropPlayerConn(target, rel.seatId, 'offline-timeout', `offline-${rel.binding}`);
+    }
+    return result.closed.length;
   };
+
   const sweeper = setInterval(sweepRooms, sweepIntervalMs);
   if (typeof sweeper.unref === 'function') sweeper.unref();
+
+  const heartbeat = setInterval(() => {
+    for (const conn of conns) {
+      if (!conn.alive) { try { conn.ws.terminate(); } catch { /* closed */ } continue; }
+      conn.alive = false;
+      try { conn.ws.ping(); } catch { /* closed */ }
+    }
+  }, heartbeatIntervalMs);
+  if (typeof heartbeat.unref === 'function') heartbeat.unref();
 
   const started: StartedServer = {
     http, wss, rooms, port, listening,
     sweep: sweepRooms,
     close: async () => {
       clearInterval(sweeper);
+      clearInterval(heartbeat);
       for (const conn of conns) { try { conn.ws.close(); } catch { /* closed */ } }
       conns.clear(); roomConns.clear();
       await new Promise<void>((resolve) => wss.close(() => resolve()));

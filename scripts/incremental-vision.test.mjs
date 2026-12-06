@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -25,7 +25,7 @@ export { emptyWorld, newMap } from './src/core/defaults';`,
   },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
 });
-const { produce, withVision, diffWorld, planVision, emptyWorld, newMap, VISION_RADIUS_CELLS } = await import(bundle);
+const { produce, withVision, diffWorld, planVision, emptyWorld, newMap, VISION_RADIUS_CELLS } = await import(pathToFileURL(bundle).href);
 after(() => rm(temp, { recursive: true, force: true }));
 
 const sameFog = (a, b, note) => {

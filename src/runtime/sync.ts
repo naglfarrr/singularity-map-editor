@@ -330,10 +330,12 @@ export function resetPlayerBindings(): void {
   stopAssetRateTickIfIdle();
   refreshAssetTransferStats();
 }
-/** 线上邀请被加入时，主持端先把 binding 对到角色；服务器只知道 inviteId，不知道 pcId。 */
+/** 服务器告诉主持端某个 binding 认领了席位（或观众身份）；主持端把 binding 对到角色。 */
 export function registerOnlinePlayer(binding: string, pcId: string, spectator = false): void {
   if (!binding || (!spectator && !pcId)) return;
-  if (spectator) bindSpectator(binding, pcId); else bindPlayer(binding, pcId);
+  if (spectator) {
+    bindSpectator(binding, pcId || playerEntry(binding)?.viewPcId);
+  } else bindPlayer(binding, pcId);
   projectedTokens.delete(binding);
   moveRates.delete(binding);
   diceRates.delete(binding);
@@ -352,7 +354,21 @@ function rememberAssetName(binding: string): void {
   else if (name) assetBindingNames.set(binding, name);
   else assetBindingNames.delete(binding);
 }
-/** 服务器告诉主持端这个 binding 断了：别留下能继续请求媒体的僵尸入口。 */
+/**
+ * 玩家暂时断线：清掉在传的媒体，但保留 binding/席位（以及观众的跟随目标）。
+ * 重连时服务器会重新发 peer.joined，主持端不用重新分配角色。
+ */
+export function markOnlinePeerOffline(binding: string): void {
+  if (!binding) return;
+  clearAssetRequestQueues(binding);
+  assetSessions.delete(binding);
+  assetFlows.delete(binding);
+  stopAssetRateTickIfIdle();
+  refreshAssetTransferStats();
+  dropPlayerAssets(binding);
+}
+
+/** 服务器告诉主持端这个 binding 真的被释放/踢掉：连同角色绑定一起清掉。 */
 export function unregisterOnlinePlayer(binding: string): void {
   if (!binding) return;
   clearAssetRequestQueues(binding);
@@ -360,11 +376,12 @@ export function unregisterOnlinePlayer(binding: string): void {
   unbindPlayer(binding);
   assetFlows.delete(binding);
   assetBindingNames.delete(binding);
+  stopAssetRateTickIfIdle();
   refreshAssetTransferStats();
   dropPlayerAssets(binding);
 }
 export function openPlayerWindow(pcId?: string, trial = false) {
-  if (transport.kind === 'ws') { toast('线上房间请用「线上房间」面板里的邀请链接'); return; }
+  if (transport.kind === 'ws') { toast('线上房间请用「线上房间」面板里的玩家链接'); return; }
   const w = trial ? getWorld() : getRealWorld(), id = pcId ?? w.party[0]?.id;
   if (!id || !w.party.some(p => p.id === id)) return;
   const binding = rand();
@@ -1095,7 +1112,9 @@ export function listenAsPlayer(fn: (m: SyncMsg) => void, opts: PlayerListenOptio
     // 线上第一份 world 到了才知道主持人的 SESSION；本地 URL 里已经钉死。
     if (bound && m.from !== bound) return;
     if (!bound) bound = m.from;
-    if (inst && m.inst !== inst) {
+    // 线上房间只有一个主持连接；主持刷新后实例号会变，必须直接认新实例。
+    // 本地窗口才需要防“复制标签页”的双编辑器。
+    if (!opts.online && inst && m.inst !== inst) {
       if (Date.now() - lastHeard < QUIET) return; // 原来那个还活着：这是复制出来的，不认
       if (m.type !== 'world' && m.type !== 'clear') { send({ type: 'hello', binding: binding ?? undefined }, bound); return; } // 换认新实例：先请它推一整份世界，从世界开始认
     }

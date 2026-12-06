@@ -1,5 +1,5 @@
 // 线上带团：一台机器起转发服务器，顺便把编辑器页面发给玩家。
-// 玩法：主持人双击启动 → 浏览器打开本机地址 → 开线上房间 → 把邀请链接发给玩家（别的电脑也能开）。
+// 玩法：主持人双击启动 → 浏览器打开本机地址 → 开线上房间 → 把房间码/玩家链接发给玩家（别的电脑也能开）。
 import { build } from 'esbuild';
 import { mkdtemp, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -42,7 +42,7 @@ await build({
 const { startServer } = createRequire(import.meta.url)(bundle);
 const server = await startServer({ port, host: '0.0.0.0', appHtmlPath: htmlPath });
 
-// 局域网地址：玩家用这个开邀请链接。
+// 局域网地址：玩家用这个打开玩家链接。
 const lan = Object.values(networkInterfaces()).flat()
   .filter((n) => n && n.family === 'IPv4' && !n.internal)
   .map((n) => n.address);
@@ -51,7 +51,7 @@ const host = `http://${lan[0] ?? '127.0.0.1'}:${server.port}`;
 console.log('');
 console.log(`  线上带团已启动：${host}`);
 console.log(`  主持人：在浏览器打开上面这个地址 → 「线上房间」→ 开一个线上房间`);
-console.log(`  玩家  ：主持人给每人发邀请链接，在别的电脑/手机上打开就能进`);
+console.log(`  玩家  ：主持人在「线上房间」里发房间码或玩家链接，在别的电脑/手机上打开就能进`);
 if (lan.length > 1) console.log(`  （这台机器还有：${lan.slice(1).map((ip) => `http://${ip}:${server.port}`).join('  ')}）`);
 console.log('  关掉：Ctrl+C');
 console.log('');
