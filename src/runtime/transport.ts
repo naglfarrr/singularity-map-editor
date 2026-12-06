@@ -2,7 +2,7 @@
 import type { SyncMsg } from './messages';
 
 export type TransportRole = 'host' | 'player';
-/** 本地窗口模式还是线上房间模式；UI 用它决定给“打开窗口”还是“发邀请链接”。 */
+/** 本地窗口模式还是线上房间模式；UI 用它决定给“打开窗口”还是“发玩家链接”。 */
 export type TransportKind = 'local' | 'ws';
 
 export interface TransportMessageMeta {

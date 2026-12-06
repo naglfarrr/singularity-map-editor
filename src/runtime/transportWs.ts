@@ -1,6 +1,6 @@
 // WebSocket 传输：主持端发 room.relay 到某个 binding，玩家端发 room.relay 回主持。
 // 服务器只传 payload，业务消息仍然是现有 SyncMsg。
-import { isPeerJoinedPayload, isPeerLeftPayload, isRoomClosedPayload, type Envelope } from '../protocol';
+import { isPeerJoinedPayload, isPeerLeftPayload, isRoomClosedPayload, type Envelope, type PeerJoinedPayload } from '../protocol';
 import { isSyncMsg, type SyncMsg } from './messages';
 import type { RelaySocket } from './wsSocket';
 import type { Transport, TransportMessageMeta, TransportRole } from './transport';
@@ -10,11 +10,16 @@ export interface WsTransportOptions {
   socket: RelaySocket;
   roomId: string;
   token: string;
-  /** 主持端：peer.joined 时把 inviteId 交回 onlineRoom，用来认 pcId。 */
-  onPeerJoined?: (binding: string, inviteId: string) => void;
-  /** 主持端：玩家连接断了，把 players/asset allow 一起清掉。 */
+  /** 主持端：peer.joined 时把席位/角色交回 onlineRoom。 */
+  onPeerJoined?: (binding: string, info: PeerJoinedPayload) => void;
+  /** 主持端：玩家连接断了，标记离线但保留席位。 */
   onPeerLeft?: (binding: string) => void;
-  onClosed?: (reason: string) => void;
+  /** 底层 socket 断了（可能可以重连）；不是房间关闭。 */
+  onSocketClosed?: (reason: string, code?: number) => void;
+  /** 服务器明确关房/踢人；这是终止状态。 */
+  onRoomClosed?: (reason: string) => void;
+  /** 主持端恢复快照时，服务器不会再发 peer.joined；已有在线绑定要先登记进 peers。 */
+  knownPeers?: Iterable<string>;
 }
 
 export class WsTransport implements Transport {
@@ -28,10 +33,12 @@ export class WsTransport implements Transport {
   private readonly handlers: Array<(msg: SyncMsg, meta: TransportMessageMeta) => void> = [];
   private readonly offEnvelope: () => void;
   private readonly offClose: () => void;
-  private readonly onPeerJoined?: (binding: string, inviteId: string) => void;
+  private readonly onPeerJoined?: (binding: string, info: PeerJoinedPayload) => void;
   private readonly onPeerLeft?: (binding: string) => void;
-  private readonly onClosed?: (reason: string) => void;
+  private readonly onSocketClosed?: (reason: string, code?: number) => void;
+  private readonly onRoomClosed?: (reason: string) => void;
   private closedNotified = false;
+  private roomClosed = false;
 
   constructor(o: WsTransportOptions) {
     this.role = o.role;
@@ -40,9 +47,11 @@ export class WsTransport implements Transport {
     this.token = o.token;
     this.onPeerJoined = o.onPeerJoined;
     this.onPeerLeft = o.onPeerLeft;
-    this.onClosed = o.onClosed;
+    this.onSocketClosed = o.onSocketClosed;
+    this.onRoomClosed = o.onRoomClosed;
+    if (o.knownPeers) for (const binding of o.knownPeers) this.peers.add(binding);
     this.offEnvelope = this.socket.onEnvelope((e) => this.handle(e));
-    this.offClose = this.socket.onClose((reason) => this.notifyClosed(reason));
+    this.offClose = this.socket.onClose((reason, code) => this.notifyClosed(reason, code));
   }
 
   openPeer(): boolean { return false; }
@@ -83,17 +92,21 @@ export class WsTransport implements Transport {
     this.socket.close();
   }
 
-  private notifyClosed(reason: string): void {
+  private notifyClosed(reason: string, code?: number): void {
     if (this.closedNotified) return;
     this.closedNotified = true;
-    this.onClosed?.(reason);
+    if (this.roomClosed) {
+      this.onRoomClosed?.(reason);
+    } else {
+      this.onSocketClosed?.(reason, code);
+    }
   }
 
   private handle(e: Envelope): void {
     if (e.type === 'peer.joined' && isPeerJoinedPayload(e.payload)) {
       if (this.role !== 'host') return;
       this.peers.add(e.payload.binding);
-      this.onPeerJoined?.(e.payload.binding, e.payload.inviteId);
+      this.onPeerJoined?.(e.payload.binding, e.payload);
       return;
     }
     if (e.type === 'peer.left' && isPeerLeftPayload(e.payload)) {
@@ -103,9 +116,12 @@ export class WsTransport implements Transport {
       return;
     }
     if (e.type === 'room.closed') {
-      this.notifyClosed(isRoomClosedPayload(e.payload) ? e.payload.reason ?? 'closed' : 'closed');
-      // 房间没了，连接也没有继续用下去的理由；关掉后 sendToPeer/sendToHost 会返回 false。
-      this.socket.close();
+      if (this.roomClosed) return;
+      this.roomClosed = true;
+      this.closedNotified = true; // 只通知一次；socket close 的回调不再重复报
+      const reason = isRoomClosedPayload(e.payload) ? e.payload.reason ?? 'closed' : 'closed';
+      this.onRoomClosed?.(reason);
+      try { this.socket.close(); } catch { /* closed */ }
       return;
     }
     if (e.type !== 'room.relay' || !isSyncMsg(e.payload)) return;

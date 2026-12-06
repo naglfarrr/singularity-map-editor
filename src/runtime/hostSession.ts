@@ -38,11 +38,14 @@ try {
     else if (value && typeof value === 'object') {
       const v = value as { pcId?: unknown; role?: unknown; viewPcId?: unknown };
       if (v.role === 'spectator') {
+        const target = typeof v.viewPcId === 'string' && v.viewPcId
+          ? v.viewPcId
+          : typeof v.pcId === 'string' && v.pcId ? v.pcId : '';
         players.set(binding, {
           pcId: '',
           context: projectContext(),
           role: 'spectator',
-          ...(typeof v.viewPcId === 'string' && v.viewPcId ? { viewPcId: v.viewPcId } : {}),
+          ...(target ? { viewPcId: target } : {}),
         });
       } else if (typeof v.pcId === 'string') {
         players.set(binding, { pcId: v.pcId, context: projectContext() });
@@ -66,11 +69,14 @@ export function bindPlayer(binding: string, pcId: string, trialContext?: string)
 }
 /** 线上观众：只有观察权，viewPcId 是当前跟随的角色。 */
 export function bindSpectator(binding: string, viewPcId?: string): void {
+  // 主持刷新后从 sessionStorage 读回观众绑定；重登记时别把原来的跟随目标抹掉。
+  const prev = players.get(binding);
+  const target = viewPcId ?? (prev?.role === 'spectator' ? prev.viewPcId : undefined);
   players.set(binding, {
     pcId: '',
     role: 'spectator',
     context: projectContext(),
-    ...(viewPcId ? { viewPcId } : {}),
+    ...(target ? { viewPcId: target } : {}),
   });
   saveBindings();
 }

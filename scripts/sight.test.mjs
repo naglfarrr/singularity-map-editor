@@ -3,7 +3,7 @@ import { after, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -13,7 +13,7 @@ await build({
   stdin: { contents: `export * from './src/scene/sight'; export { sightCtxFor } from './src/scene/sightIndex'; export { architectureGeometry } from './src/scene/architecture'; export { pcWithin } from './src/scene/perception';`, resolveDir: root },
   outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
 });
-const { eyeHeight, coneFor, cellSightCost, canSee, inCone, visionOf, visiblePoint, sightCacheFor, sightCtxFor, VISION_BUDGET, BASE_CELL_COST, objectSightCost, architectureGeometry, pcWithin } = await import(bundle);
+const { eyeHeight, coneFor, cellSightCost, canSee, inCone, visionOf, visiblePoint, sightCacheFor, sightCtxFor, VISION_BUDGET, BASE_CELL_COST, objectSightCost, architectureGeometry, pcWithin } = await import(pathToFileURL(bundle).href);
 after(() => rm(temp, { recursive: true, force: true }));
 
 const world = { terrains: [

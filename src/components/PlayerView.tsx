@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { listenAsPlayer, playerDiceMode, reportJudgmentRoll, send, type SyncMsg } from '../runtime/sync';
-import { ensureOnlinePlayer, onlinePlayerInfo, onOnlinePlayerClosed } from '../runtime/onlineRoom';
+import { ensureOnlinePlayer, onlinePlayerInfo, onOnlinePlayerClosed, onOnlinePlayerLink, type PlayerLink } from '../runtime/onlineRoom';
 import type { CodeRequest, CombatNotice, DiceRecord, Focus, PendingJudgment, PlayerLedger, PublicSkill, PublicSquadCard, SkillCast, Utterance, World } from '../core/types';
 import { TIER_LABEL } from '../core/types';
 import { MapCanvas } from './MapCanvas';
@@ -165,6 +165,7 @@ export function PlayerView() {
   /** 线上房间：连上了等主持人推地图；连不上就把原因显示出来。 */
   const [online, setOnline] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [link, setLink] = useState<PlayerLink>({ status: 'closed', hostOnline: false });
   /** 线上房间按需收媒体文件；本地窗口同源，不需要走这一层。 */
   const assets = useRef<AssetReceiver | null>(null);
   /** 笔记只存在这个浏览器里，不发给主持人。 */
@@ -202,6 +203,7 @@ export function PlayerView() {
     setWorld(null); setMedia(null); setPending(null); setRolled(null); setLedger(null);
     setJoinError(`房间已关闭：${reason}`);
   }), []);
+  useEffect(() => onOnlinePlayerLink(setLink), []);
   useEffect(() => {
     let off: (() => void) | undefined;
     let cancelled = false;
@@ -369,6 +371,12 @@ export function PlayerView() {
   const iAmCaster = !!cast && !!you && cast.actorPcId === you;
   return (
     <div className="player">
+      {online && link.status === 'reconnecting' && (
+        <div className="online-banner">网络断了，正在重连……角色和席位都还保留着。</div>
+      )}
+      {online && link.status === 'online' && !link.hostOnline && (
+        <div className="online-banner soft">主持端暂时离线，正在等他回来……</div>
+      )}
       {map ? <MapCanvas world={world!} map={map} mode="player" playerNumbers={nums} viewer={undefined} /> : <div className="player-wait">
         <div>{joinError ? (online ? joinError : `加入线上房间失败：${joinError}`) : online ? '线上房间已连上，等待主持人推送地图……' : window.opener ? '等待主持人推送地图……' : '玩家端已就绪。请在创作者／见证者端选择「打开玩家窗口…」中的角色，建立专属视角。'}</div>
         {waitedLong && !online && <div className="muted">等了很久还没收到。如果主持人刷新过编辑器，请让他重新点「打开玩家窗口…」选你的角色。</div>}

@@ -18,8 +18,8 @@ export interface RelaySocket {
   /** 发一条信封并等同一 requestId 的回包；error 会 reject。 */
   request(type: EnvelopeType, extra?: Omit<Envelope, 'v' | 'requestId' | 'type'>): Promise<Envelope>;
   onEnvelope(fn: (e: Envelope) => void): () => void;
-  /** WebSocket 关闭时通知（主动 close 也会通知一次）。 */
-  onClose(fn: (reason: string) => void): () => void;
+  /** WebSocket 关闭时通知（主动 close 也会通知一次）。code 用来区分 4001 被替换。 */
+  onClose(fn: (reason: string, code?: number) => void): () => void;
   close(): void;
 }
 
@@ -37,7 +37,7 @@ export function connectRelay(url: string, timeoutMs = 10_000): Promise<RelaySock
     try { ws = new WebSocket(url); } catch (e) { reject(e instanceof Error ? e : new Error('连接失败')); return; }
     const pending = new Map<string, Pending>();
     const listeners: Array<(e: Envelope) => void> = [];
-    const closeListeners: Array<(reason: string) => void> = [];
+    const closeListeners: Array<(reason: string, code?: number) => void> = [];
     let open = false;
     let closed = false;
     let settled = false;
@@ -85,7 +85,7 @@ export function connectRelay(url: string, timeoutMs = 10_000): Promise<RelaySock
       },
       close() {
         if (closed) return;
-        fail('连接已关闭');
+        fail('连接已关闭', 1000);
         try { ws.close(); } catch { /* closed */ }
       },
     };
@@ -111,7 +111,7 @@ export function connectRelay(url: string, timeoutMs = 10_000): Promise<RelaySock
       }
       for (const fn of [...listeners]) fn(msg);
     });
-    const fail = (reason?: string) => {
+    const fail = (reason?: string, code?: number) => {
       const first = !closed;
       closed = true; open = false;
       for (const [id, p] of pending) { pending.delete(id); clearTimeout(p.timer); p.reject(new RelayError('closed', reason || '连接已断开')); }
@@ -122,10 +122,10 @@ export function connectRelay(url: string, timeoutMs = 10_000): Promise<RelaySock
       }
       if (first && !closeNotified) {
         closeNotified = true;
-        for (const fn of [...closeListeners]) fn(reason || '连接已断开');
+        for (const fn of [...closeListeners]) fn(reason || '连接已断开', code);
       }
     };
-    ws.addEventListener('close', (event) => fail(event.reason || `连接关闭（${event.code}）`));
+    ws.addEventListener('close', (event) => fail(event.reason || `连接关闭（${event.code}）`, event.code));
     ws.addEventListener('error', () => fail('连接失败'));
   });
 }

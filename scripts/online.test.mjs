@@ -21,7 +21,16 @@ after(async () => {
   await rm(temp, { recursive: true, force: true });
 });
 
-const storage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; };
+const storage = () => {
+  const m = new Map();
+  return {
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => m.set(k, v),
+    removeItem: (k) => m.delete(k),
+    get length() { return m.size; },
+    key: (i) => [...m.keys()][i] ?? null,
+  };
+};
 globalThis.localStorage = storage();
 globalThis.sessionStorage = storage();
 // 最小内存版 IndexedDB：线上测试要真跑一遍 asset 分块落盘，不装 fake-indexeddb。
@@ -103,7 +112,7 @@ const waitFor = async (fn, ms = 2000) => {
   throw new Error('等待超时');
 };
 
-test('线上闭环：主持建房、发邀请、玩家加入、hello/world/say 双向', async () => {
+test('线上闭环：主持建房、发房间码、玩家选座加入、hello/world/say 双向', async () => {
   const server = await startServer({ port: 0, host: '127.0.0.1', playerOrigin: 'http://localhost:5179', allowNoOrigin: true });
   servers.push(server);
   const url = `ws://127.0.0.1:${server.port}`;
@@ -119,16 +128,15 @@ test('线上闭环：主持建房、发邀请、玩家加入、hello/world/say �
   const localWindow = { closed: false, messages: [], postMessage(data) { this.messages.push(data); } };
   globalThis.window.open = () => localWindow;
   host.openPlayerWindow('pc');
-  const created = await host.createOnlineHostRoom(url);
+  const created = await host.createOnlineHostRoom([{ id: 'pc', label: '甲' }], url);
   assert.ok(localWindow.messages.some((m) => m.type === 'clear')); // 切线上前旧本地窗口要收到 clear
   assert.ok(created.roomId);
-  const joinUrl = await host.inviteOnlinePlayer('pc');
-  const u = new URL(joinUrl);
+  const u = new URL(created.joinUrl);
   assert.equal(u.searchParams.get('view'), 'player');
-  assert.equal(u.searchParams.get('room'), created.roomId);
+  assert.equal(u.searchParams.get('room'), created.code);
 
   const player = await load('player.cjs', 'player', u.search);
-  const joined = await player.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  const joined = await player.joinOnlinePlayer(created.code, 'pc', url);
   assert.ok(joined.binding);
   await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
 
@@ -373,7 +381,7 @@ test('线上闭环：主持建房、发邀请、玩家加入、hello/world/say �
   player.onOnlinePlayerClosed((reason) => closed.push(reason));
   await host.closeOnlineHostRoom();
   await waitFor(() => closed.includes('host-closed'));
-  assert.equal(sessionStorage.getItem('ts-online-player'), null);
+  assert.equal(player.savedSessionForCode(created.code), null);
 });
 
 test('线上正式带团：玩家自由走一格，主持人能暂停/关闭', async () => {
@@ -391,13 +399,12 @@ test('线上正式带团：玩家自由走一格，主持人能暂停/关闭', a
   w.playerMapId = map.id;
   host.replaceWorld(w);
   host.setUI({ mapId: map.id, mode: 'run', liveMove: { enabled: false, paused: [] } });
-  await host.createOnlineHostRoom(url);
+  const created = await host.createOnlineHostRoom([{ id: 'pc', label: '甲' }], url);
   assert.equal(host.getUI().liveMove.enabled, true, '开房默认允许玩家移动');
 
-  const joinUrl = await host.inviteOnlinePlayer('pc');
-  const u = new URL(joinUrl);
+  const u = new URL(created.joinUrl);
   const player = await load('player-live.cjs', 'player', u.search);
-  const joined = await player.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  const joined = await player.joinOnlinePlayer(created.code, 'pc', url);
   await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
 
   host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
@@ -464,11 +471,10 @@ test('watchdog 收掉 active 后队列继续；reset 清掉排队请求', async 
   const localWindow = { closed: false, messages: [], postMessage(data) { this.messages.push(data); } };
   globalThis.window.open = () => localWindow;
   host.openPlayerWindow('pc');
-  const created = await host.createOnlineHostRoom(url);
-  const joinUrl = await host.inviteOnlinePlayer('pc');
-  const u = new URL(joinUrl);
+  const created = await host.createOnlineHostRoom([{ id: 'pc', label: '甲' }], url);
+  const u = new URL(created.joinUrl);
   const player = await load('player2.cjs', 'player', u.search);
-  const joined = await player.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  const joined = await player.joinOnlinePlayer(created.code, 'pc', url);
   await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
   host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
   const playerSeen = [];
@@ -637,11 +643,10 @@ test('换工程时清掉空闲 ticker', async () => {
   await host.putRaw('k1', new Blob([new Uint8Array(1_048_576).fill(9)], { type: 'image/png' }));
   globalThis.window.open = () => ({ closed: false, messages: [], postMessage() {} });
   host.openPlayerWindow('pc');
-  await host.createOnlineHostRoom(url);
-  const joinUrl = await host.inviteOnlinePlayer('pc');
-  const u = new URL(joinUrl);
+  const created = await host.createOnlineHostRoom([{ id: 'pc', label: '甲' }], url);
+  const u = new URL(created.joinUrl);
   const player = await load('player4.cjs', 'player', u.search);
-  const joined = await player.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  const joined = await player.joinOnlinePlayer(created.code, 'pc', url);
   await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
   host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
   const playerSeen = [];
@@ -687,11 +692,10 @@ test('重新登记和断线时清掉空闲 ticker', async () => {
   await host.putRaw('k1', new Blob([new Uint8Array(1_048_576).fill(9)], { type: 'image/png' }));
   globalThis.window.open = () => ({ closed: false, messages: [], postMessage() {} });
   host.openPlayerWindow('pc');
-  await host.createOnlineHostRoom(url);
-  const joinUrl = await host.inviteOnlinePlayer('pc');
-  const u = new URL(joinUrl);
+  const created = await host.createOnlineHostRoom([{ id: 'pc', label: '甲' }], url);
+  const u = new URL(created.joinUrl);
   const player = await load('player5.cjs', 'player', u.search);
-  const joined = await player.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  const joined = await player.joinOnlinePlayer(created.code, 'pc', url);
   await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
   host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
   const playerSeen = [];
@@ -736,7 +740,120 @@ test('重新登记和断线时清掉空闲 ticker', async () => {
   await host.closeOnlineHostRoom();
 });
 
-test('观众邀请：只读跟随、自由切换、媒体照常、不能替角色操作', async () => {
+test('主持端刷新：凭本机 hostToken 恢复房间和席位，玩家不用重新加入', async () => {
+  const server = await startServer({ port: 0, host: '127.0.0.1', playerOrigin: 'http://localhost:5179', allowNoOrigin: true });
+  servers.push(server);
+  const url = `ws://127.0.0.1:${server.port}`;
+
+  const host = await load('refresh-host.cjs', 'host', '');
+  const w = host.emptyWorld();
+  w.party = [{ id: 'pc', name: '甲', tags: [], color: '#fff' }];
+  host.replaceWorld(w);
+  host.setUI({ mapId: w.maps[0].id });
+  const created = await host.createOnlineHostRoom([{ id: 'pc', label: '甲' }], url);
+
+  const player = await load('refresh-player.cjs', 'player', `?view=player&room=${created.code}`);
+  const joined = await player.joinOnlinePlayer(created.code, 'pc', url);
+  await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
+  host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
+  const seen = [];
+  player.listenAsPlayer((m) => seen.push(m), { online: true, binding: joined.binding });
+  await waitFor(() => seen.some((m) => m.type === 'world' && m.world.viewerId === 'pc'));
+
+  // 模拟主持人页面刷新：新模块实例只读 localStorage 里的 hostToken 回来。
+  const beforeRefresh = seen.length;
+  const freshHost = await load('refresh-host2.cjs', 'host', '');
+  // 真实刷新时编辑器先从自动保存恢复世界，再让 OnlinePanel 恢复房间。
+  freshHost.replaceWorld(w);
+  freshHost.setUI({ mapId: w.maps[0].id });
+  assert.equal(await freshHost.resumeOnlineHostRoom(url), true);
+  assert.equal(freshHost.onlineHostInfo()?.code, created.code);
+  const seats = freshHost.onlineSeats();
+  assert.deepEqual(seats.map((s) => [s.id, s.taken, s.online]), [['pc', true, true]]);
+
+  freshHost.listenAsEditor(() => freshHost.send({ type: 'world', world: freshHost.getWorld() }));
+  await waitFor(() => seen.slice(beforeRefresh).some((m) => m.type === 'world' && m.world.viewerId === 'pc'));
+  await freshHost.closeOnlineHostRoom();
+});
+
+test('玩家刷新：新页面凭本机保存的会话回到原 binding，换设备只能等主持释放', async () => {
+  const server = await startServer({ port: 0, host: '127.0.0.1', playerOrigin: 'http://localhost:5179', allowNoOrigin: true });
+  servers.push(server);
+  const url = `ws://127.0.0.1:${server.port}`;
+
+  const host = await load('refresh-host3.cjs', 'host', '');
+  const w = host.emptyWorld();
+  w.party = [{ id: 'pc', name: '甲', tags: [], color: '#fff' }];
+  host.replaceWorld(w);
+  host.setUI({ mapId: w.maps[0].id });
+  const created = await host.createOnlineHostRoom([{ id: 'pc', label: '甲' }], url);
+
+  const oldPlayer = await load('refresh-old.cjs', 'player', `?view=player&room=${created.code}`);
+  const joined = await oldPlayer.joinOnlinePlayer(created.code, 'pc', url);
+  assert.equal(oldPlayer.savedSessionForCode(created.code)?.seatId, 'pc');
+  await waitFor(() => host.pcIdForBinding(joined.binding) === 'pc');
+  host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
+
+  // 刷新后是一个新的模块实例；它不知道旧的内存态，只能靠 localStorage 恢复。
+  const newPlayer = await load('refresh-new.cjs', 'player', `?view=player&room=${created.code}`);
+  const restored = await newPlayer.restoreOnlinePlayer(created.code, url);
+  assert.ok(restored);
+  assert.equal(restored.binding, joined.binding);
+  assert.equal(restored.seatId, 'pc');
+
+  const seen = [];
+  newPlayer.listenAsPlayer((m) => seen.push(m), { online: true, binding: restored.binding });
+  await waitFor(() => seen.some((m) => m.type === 'world' && m.world.viewerId === 'pc'));
+  assert.equal(host.pcIdForBinding(joined.binding), 'pc', '主持端还认这个席位，不需要重新分配');
+
+  // 另一台设备拿不到这份 localStorage；它只能占用空席位，不能顶掉原玩家。
+  const other = await load('refresh-other.cjs', 'player', `?view=player&room=${created.code}`);
+  await assert.rejects(other.joinOnlinePlayer(created.code, 'pc', url), /刚被其他人选了|加入失败/);
+  await host.closeOnlineHostRoom();
+});
+
+test('观众刷新：回到原 binding 和原跟随角色，不占席位', async () => {
+  const server = await startServer({ port: 0, host: '127.0.0.1', playerOrigin: 'http://localhost:5179', allowNoOrigin: true });
+  servers.push(server);
+  const url = `ws://127.0.0.1:${server.port}`;
+  const host = await load('spectator-refresh-host.cjs', 'host', '');
+  const w = host.emptyWorld();
+  w.party = [
+    { id: 'a', name: '甲', tags: [], color: '#fff' },
+    { id: 'b', name: '乙', tags: [], color: '#fff' },
+  ];
+  host.replaceWorld(w);
+  host.setUI({ mapId: w.maps[0].id });
+  const created = await host.createOnlineHostRoom([{ id: 'a', label: '甲' }, { id: 'b', label: '乙' }], url);
+  const search = `?view=player&room=${created.code}&spectate=1`;
+
+  const first = await load('spectator-refresh1.cjs', 'player', search);
+  const joined = await first.joinOnlineSpectator(created.code, url);
+  host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
+  const seen = [];
+  first.listenAsPlayer((m) => seen.push(m), { online: true, binding: joined.binding });
+  first.setOnlineSpectatorTarget('b'); // SpectatorView 切目标时先记本机，再发消息
+  first.send({ type: 'spectate', pcId: 'b' });
+  await waitFor(() => seen.some((m) => m.type === 'world' && m.world.viewerId === 'b'));
+  assert.equal(first.savedSessionForCode(created.code, 'spectator')?.viewPcId, 'b');
+
+  const fresh = await load('spectator-refresh2.cjs', 'player', search);
+  const restored = await fresh.restoreOnlinePlayer(created.code, url, 'spectator');
+  assert.ok(restored);
+  assert.equal(restored.binding, joined.binding);
+  assert.equal(restored.role, 'spectator');
+  assert.equal(restored.viewPcId, 'b');
+  assert.equal(host.pcIdForBinding(joined.binding), null, '观众仍然不占席位');
+
+  const seenAfter = [];
+  fresh.listenAsPlayer((m) => seenAfter.push(m), { online: true, binding: restored.binding });
+  // SpectatorView 刷新后会按保存的目标重新报一次；这里模拟同一步。
+  fresh.send({ type: 'spectate', pcId: restored.viewPcId });
+  await waitFor(() => seenAfter.some((m) => m.type === 'world' && m.world.viewerId === 'b'));
+  await host.closeOnlineHostRoom();
+});
+
+test('观众：凭码加入、只读跟随、自由切换、媒体照常、不能替角色操作', async () => {
   const server = await startServer({ port: 0, host: '127.0.0.1', playerOrigin: 'http://localhost:5179', allowNoOrigin: true });
   servers.push(server);
   const url = `ws://127.0.0.1:${server.port}`;
@@ -748,19 +865,20 @@ test('观众邀请：只读跟随、自由切换、媒体照常、不能替角�
   ];
   host.replaceWorld(w);
   host.setUI({ mapId: w.maps[0].id });
-  await host.createOnlineHostRoom(url);
+  const created = await host.createOnlineHostRoom([
+    { id: 'a', label: '甲' }, { id: 'b', label: '乙' },
+  ], url);
 
-  const watchUrl = await host.inviteOnlineSpectator('a');
-  const u = new URL(watchUrl);
-  assert.equal(u.searchParams.get('view'), 'player');
-  assert.equal(u.searchParams.get('spectate'), '1');
+  const u = new URL(created.joinUrl);
+  u.searchParams.set('spectate', '1');
   const spectator = await load('spectator6.cjs', 'player', u.search);
-  const joined = await spectator.joinOnlinePlayer(u.searchParams.get('room'), u.searchParams.get('invite'), url);
+  const joined = await spectator.joinOnlineSpectator(created.code, url);
   assert.equal(host.pcIdForBinding(joined.binding), null, '观众没有玩家身份');
 
   host.listenAsEditor(() => host.send({ type: 'world', world: host.getWorld() }));
   const seen = [];
   spectator.listenAsPlayer((m) => seen.push(m), { online: true, binding: joined.binding });
+  spectator.send({ type: 'spectate', pcId: 'a' });
   await waitFor(() => seen.some((m) => m.type === 'world' && m.world.viewerId === 'a' && m.spectate?.viewing === 'a'));
   const first = seen.find((m) => m.type === 'world' && m.world.viewerId === 'a');
   assert.deepEqual(first.spectate.roster.map((p) => p.id), ['a', 'b']);

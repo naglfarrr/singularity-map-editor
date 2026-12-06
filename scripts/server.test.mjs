@@ -58,7 +58,8 @@ function connect(url) {
   });
 }
 
-const envelope = (type, requestId, extra = {}) => ({ v: 1, type, requestId, ...extra });
+const envelope = (type, requestId, extra = {}) => ({ v: 2, type, requestId, ...extra });
+const seat = (id, label = id) => ({ id, label });
 
 async function setup(options = {}) {
   const server = await startServer({
@@ -68,28 +69,36 @@ async function setup(options = {}) {
   return { server, url: `ws://127.0.0.1:${server.port}` };
 }
 
-test('转发：建房、邀请、加入、双向 relay、断线、重连、关房', async () => {
+async function createRoom(host, seats = [seat('s1', '甲')]) {
+  host.send(envelope('room.create', 'h1', { payload: { seats } }));
+  return host.next('room.created');
+}
+
+test('转发：建房、查码、选座加入、双向 relay、断线、重连、关房', async () => {
   const { server, url } = await setup();
   const host = await connect(url);
-  host.send(envelope('room.create', 'h1'));
-  const created = await host.next('room.created');
-  const roomId = created.payload.roomId;
-  const hostToken = created.payload.hostToken;
+  const created = await createRoom(host);
+  const { roomId, hostToken, code } = created.payload;
   assert.match(roomId, /^[A-Za-z0-9_-]+$/);
+  assert.match(code, /^[A-Z2-9]{6}$/);
   assert.ok(hostToken.length > 10);
-
-  host.send(envelope('room.invite', 'h2', { roomId, token: hostToken }));
-  const invited = await host.next('room.invited');
-  assert.equal(invited.payload.inviteId.length > 0, true);
-  assert.match(invited.payload.joinUrl, /\?view=player&room=/);
+  assert.match(created.payload.joinUrl, /\?view=player&room=/);
   assert.equal(server.rooms.size(), 1);
 
+  const guest = await connect(url);
+  guest.send(envelope('room.lookup', 'g1', { code }));
+  const lobby = await guest.next('room.lobby');
+  assert.deepEqual(lobby.payload.seats, [{ id: 's1', label: '甲', taken: false }]);
+  guest.close();
+
   const player = await connect(url);
-  player.send(envelope('room.join', 'p1', { roomId, token: invited.payload.inviteToken }));
+  player.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
   const joined = await player.next('room.joined');
-  assert.equal(joined.payload.binding.length > 0, true);
+  assert.equal(joined.payload.role, 'player');
+  assert.equal(joined.payload.seatId, 's1');
+  assert.equal(joined.payload.hostOnline, true);
   const peer = await host.next('peer.joined');
-  assert.deepEqual(peer.payload, { inviteId: invited.payload.inviteId, binding: joined.payload.binding });
+  assert.deepEqual(peer.payload, { binding: joined.payload.binding, role: 'player', seatId: 's1' });
 
   host.send(envelope('room.relay', 'h3', {
     roomId, token: hostToken, to: joined.payload.binding,
@@ -113,7 +122,9 @@ test('转发：建房、邀请、加入、双向 relay、断线、重连、关�
   const again = await connect(url);
   again.send(envelope('room.reconnect', 'p3', { roomId, token: joined.payload.playerToken }));
   const reconnected = await again.next('room.reconnected');
-  assert.deepEqual(reconnected.payload, { binding: joined.payload.binding });
+  assert.equal(reconnected.payload.binding, joined.payload.binding);
+  assert.equal(reconnected.payload.role, 'player');
+  assert.equal(reconnected.payload.seatId, 's1');
   const joinedAgain = await host.next('peer.joined');
   assert.equal(joinedAgain.payload.binding, joined.payload.binding);
 
@@ -128,48 +139,50 @@ test('转发：建房、邀请、加入、双向 relay、断线、重连、关�
 test('坏凭据/坏信封/错角色都要回 error', async () => {
   const { url } = await setup();
   const host = await connect(url);
-  host.send(envelope('room.create', 'h1'));
-  const created = await host.next('room.created');
-  const roomId = created.payload.roomId;
-  const hostToken = created.payload.hostToken;
+  const created = await createRoom(host);
+  const { roomId, hostToken, code } = created.payload;
 
-  host.send(envelope('room.invite', 'h2', { roomId, token: 'bad' }));
+  host.send(envelope('room.seats', 'h2', { roomId, token: 'bad', payload: { seats: [] } }));
   assert.equal((await host.next('error')).payload.code, 'not-allowed');
 
   host.send(envelope('room.relay', 'h3', { roomId, token: hostToken }));
   assert.equal((await host.next('error')).payload.code, 'bad-relay');
 
   const player = await connect(url);
-  player.send(envelope('room.join', 'p1', { roomId, token: 'nope' }));
-  assert.equal((await player.next('error')).payload.code, 'join-failed');
+  player.send(envelope('room.join', 'p1', { code: 'ZZZZZZ', payload: { seatId: 's1' } }));
+  assert.equal((await player.next('error')).payload.code, 'unknown-room');
 
-  player.send(envelope('room.invite', 'p2', { roomId, token: hostToken }));
-  assert.equal((await player.next('error')).payload.code, 'bad-role');
+  player.send(envelope('room.join', 'p2', { code, payload: { seatId: 'nope' } }));
+  assert.equal((await player.next('error')).payload.code, 'seat-unknown');
 
-  host.send(envelope('room.create', 'h4', { from: 'b1' }));
+  const first = await connect(url);
+  first.send(envelope('room.join', 'f1', { code, payload: { seatId: 's1' } }));
+  await first.next('room.joined');
+  await host.next('peer.joined');
+  player.send(envelope('room.join', 'p3', { code, payload: { seatId: 's1' } }));
+  assert.equal((await player.next('error')).payload.code, 'seat-taken');
 
-  player.send(envelope('room.close', 'p5', { roomId, token: 'x' }));
-  assert.equal((await player.next('error')).payload.code, 'bad-role');
+  first.send(envelope('room.seats', 'p4', { roomId, token: 'x', payload: { seats: [] } }));
+  assert.equal((await first.next('error')).payload.code, 'not-allowed');
 
-  player.send({ v: 1, type: 'room.relay', requestId: 'p3' });
-  assert.equal((await player.next('error')).payload.code, 'bad-role');
+  first.send(envelope('room.close', 'p5', { roomId, token: 'x' }));
+  assert.equal((await first.next('error')).payload.code, 'not-allowed');
 
-  player.send({ v: 1, type: 'nope', requestId: 'p4' });
+  host.send(envelope('room.join', 'h4', { code, payload: { seatId: 's1' } }));
+  assert.equal((await host.next('error')).payload.code, 'not-allowed');
+
+  player.send({ v: 1, type: 'room.relay', requestId: 'p6' });
   assert.equal((await player.next('error')).payload.code, 'bad-envelope');
 });
 
 test('重连替换旧连接：旧连接被服务器关掉，不能把新连接踢出房间', async () => {
   const { url } = await setup();
   const host = await connect(url);
-  host.send(envelope('room.create', 'h1'));
-  const created = await host.next('room.created');
-  const roomId = created.payload.roomId;
-  const hostToken = created.payload.hostToken;
-  host.send(envelope('room.invite', 'h2', { roomId, token: hostToken }));
-  const invited = await host.next('room.invited');
+  const created = await createRoom(host);
+  const { roomId, hostToken, code } = created.payload;
 
   const oldPlayer = await connect(url);
-  oldPlayer.send(envelope('room.join', 'p1', { roomId, token: invited.payload.inviteToken }));
+  oldPlayer.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
   const joined = await oldPlayer.next('room.joined');
   await host.next('peer.joined');
 
@@ -177,8 +190,8 @@ test('重连替换旧连接：旧连接被服务器关掉，不能把新连接�
   newPlayer.send(envelope('room.reconnect', 'p2', { roomId, token: joined.payload.playerToken }));
   const reconnected = await newPlayer.next('room.reconnected');
   const rejoined = await host.next('peer.joined');
-  assert.deepEqual(reconnected.payload, { binding: joined.payload.binding });
-  assert.equal(rejoined.payload.inviteId, invited.payload.inviteId);
+  assert.equal(reconnected.payload.binding, joined.payload.binding);
+  assert.equal(rejoined.payload.binding, joined.payload.binding);
 
   assert.equal(await oldPlayer.closed, 4001);
   assert.equal(host.messages.some((m) => m.type === 'peer.left'), false);
@@ -190,28 +203,75 @@ test('重连替换旧连接：旧连接被服务器关掉，不能把新连接�
   assert.deepEqual(relay.payload, { type: 'world', marker: 1 });
 });
 
-test('已加入玩家不能发邀请/关房', async () => {
+test('主持端断线宽限/恢复：房间和玩家都还在', async () => {
   const { url } = await setup();
   const host = await connect(url);
-  host.send(envelope('room.create', 'h1'));
-  const created = await host.next('room.created');
-  const roomId = created.payload.roomId;
-  const hostToken = created.payload.hostToken;
-  host.send(envelope('room.invite', 'h2', { roomId, token: hostToken }));
-  const invited = await host.next('room.invited');
-
+  const created = await createRoom(host);
+  const { roomId, hostToken, code } = created.payload;
   const player = await connect(url);
-  player.send(envelope('room.join', 'p1', { roomId, token: invited.payload.inviteToken }));
+  player.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
+  await player.next('room.joined');
+  await host.next('peer.joined');
+
+  host.close();
+  const status = await player.next('room.host.status');
+  assert.equal(status.payload.online, false);
+  assert.equal(typeof status.payload.graceEndsAt, 'number');
+
+  const back = await connect(url);
+  back.send(envelope('room.host.reconnect', 'h2', { roomId, token: hostToken }));
+  const snapshot = await back.next('room.host.reconnected');
+  assert.equal(snapshot.payload.code, code);
+  assert.equal(snapshot.payload.seats[0].taken, true);
+  assert.equal(snapshot.payload.players[0].binding.length > 0, true);
+  assert.equal((await player.next('room.host.status')).payload.online, true);
+});
+
+test('名单实时更新：删掉的已占席位释放玩家并通知两端', async () => {
+  const { url } = await setup();
+  const host = await connect(url);
+  const created = await createRoom(host, [seat('s1', '甲'), seat('s2', '乙')]);
+  const { roomId, hostToken, code } = created.payload;
+  const player = await connect(url);
+  player.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
   const joined = await player.next('room.joined');
   await host.next('peer.joined');
 
-  player.send(envelope('room.invite', 'p2', { roomId, token: joined.payload.playerToken }));
-  assert.equal((await player.next('error')).payload.code, 'not-allowed');
-  player.send(envelope('room.close', 'p3', { roomId, token: joined.payload.playerToken }));
-  assert.equal((await player.next('error')).payload.code, 'not-allowed');
+  host.send(envelope('room.seats', 'h2', { roomId, token: hostToken, payload: { seats: [seat('s2', '乙改')] } }));
+  const applied = await host.next('room.seats.applied');
+  assert.deepEqual(applied.payload.released, ['s1']);
+  assert.deepEqual(applied.payload.seats, [{ id: 's2', label: '乙改', taken: false }]);
 
-  host.send(envelope('room.join', 'h3', { roomId, token: joined.payload.playerToken }));
-  assert.equal((await host.next('error')).payload.code, 'not-allowed');
+  const released = await player.next('room.seat.released');
+  assert.equal(released.payload.seatId, 's1');
+  assert.equal(await player.closed, 4002);
+
+  const again = await connect(url);
+  again.send(envelope('room.reconnect', 'p2', { roomId, token: joined.payload.playerToken }));
+  assert.equal((await again.next('error')).payload.code, 'reconnect-failed');
+});
+
+test('手动释放席位：玩家被通知并关连接，席位回到未占用', async () => {
+  const { url } = await setup();
+  const host = await connect(url);
+  const created = await createRoom(host);
+  const { roomId, hostToken, code } = created.payload;
+  const player = await connect(url);
+  player.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
+  await player.next('room.joined');
+  await host.next('peer.joined');
+
+  host.send(envelope('room.seat.release', 'h2', { roomId, token: hostToken, payload: { seatId: 's1' } }));
+  const releasedToHost = await host.next('room.seat.released');
+  assert.equal(releasedToHost.payload.seatId, 's1');
+  const releasedToPlayer = await player.next('room.seat.released');
+  assert.equal(releasedToPlayer.payload.seatId, 's1');
+  assert.equal(await player.closed, 4002);
+
+  const guest = await connect(url);
+  guest.send(envelope('room.lookup', 'g1', { code }));
+  const lobby = await guest.next('room.lobby');
+  assert.equal(lobby.payload.seats[0].taken, false);
 });
 
 test('/health 活着，未知路径 404', async () => {
@@ -227,14 +287,10 @@ test('过期房间：sweep 清房间表并通知两端', async () => {
   let now = 0;
   const { server, url } = await setup({ now: () => now, roomTtlMs: 100 });
   const host = await connect(url);
-  host.send(envelope('room.create', 'h1'));
-  const created = await host.next('room.created');
-  const roomId = created.payload.roomId;
-  const hostToken = created.payload.hostToken;
-  host.send(envelope('room.invite', 'h2', { roomId, token: hostToken }));
-  const invited = await host.next('room.invited');
+  const created = await createRoom(host);
+  const { roomId, hostToken, code } = created.payload;
   const player = await connect(url);
-  player.send(envelope('room.join', 'p1', { roomId, token: invited.payload.inviteToken }));
+  player.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
   const joined = await player.next('room.joined');
   await host.next('peer.joined');
 
@@ -243,11 +299,28 @@ test('过期房间：sweep 清房间表并通知两端', async () => {
   assert.equal(server.rooms.size(), 0);
   assert.equal((await player.next('room.closed')).payload.reason, 'expired');
   assert.equal((await host.next('room.closed')).payload.reason, 'expired');
+});
 
-  host.send(envelope('room.relay', 'h3', {
-    roomId, token: hostToken, to: joined.payload.binding, payload: { type: 'world' },
-  }));
-  assert.equal((await host.next('error')).payload.code, 'relay-failed');
+test('离线席位自动释放：主持在线时 sweep 通知主持端', async () => {
+  let now = 0;
+  const { server, url } = await setup({ now: () => now, seatOfflineTtlMs: 50, hostGraceMs: 1000 });
+  const host = await connect(url);
+  const created = await createRoom(host);
+  const { code } = created.payload;
+  const player = await connect(url);
+  player.send(envelope('room.join', 'p1', { code, payload: { seatId: 's1' } }));
+  await player.next('room.joined');
+  await host.next('peer.joined');
+
+  player.close();
+  await host.next('peer.left');
+  now = 60;
+  assert.equal(server.sweep(), 0);
+  const released = await host.next('room.seat.released');
+  assert.deepEqual(released.payload, { seatId: 's1', reason: 'offline-timeout' });
+  const guest = await connect(url);
+  guest.send(envelope('room.lookup', 'g1', { code }));
+  assert.equal((await guest.next('room.lobby')).payload.seats[0].taken, false);
 });
 
 test('服务器顺手把页面发了：/ 和 /p/ 是同一份 HTML，别的一律 404', async () => {
@@ -265,20 +338,17 @@ test('服务器顺手把页面发了：/ 和 /p/ 是同一份 HTML，别的一�
   assert.equal((await fetch(base + '/health')).status, 200);
 });
 
-test('邀请链接按 Host 拼：不是 localhost，而是玩家此刻访问的那台机器', async () => {
-  // 不填 playerOrigin：以前默认写死 localhost:5179，跨机时玩家打不开。
+test('玩家链接按 Host 拼：不是 localhost，而是玩家此刻访问的那台机器', async () => {
   const server = await startServer({ port: 0, host: '127.0.0.1', allowNoOrigin: true });
   servers.push(server);
   const host = await connect(`ws://127.0.0.1:${server.port}`);
-  host.send(envelope('room.create', 'h1'));
-  const created = await host.next('room.created');
-  host.send(envelope('room.invite', 'h2', { roomId: created.payload.roomId, token: created.payload.hostToken }));
-  const invited = await host.next('room.invited');
-  const u = new URL(invited.payload.joinUrl);
+  const created = await createRoom(host);
+  const u = new URL(created.payload.joinUrl);
   assert.equal(u.host, `127.0.0.1:${server.port}`, 'Host 是 127.0.0.1:端口，链接就得是这个');
   assert.equal(u.pathname, '/p/', '玩家页在服务器上的 /p/');
   assert.equal(u.searchParams.get('view'), 'player');
-  assert.ok(u.searchParams.get('invite'), '邀请必须带一次性凭据');
+  assert.equal(u.searchParams.get('room'), created.payload.code);
+  assert.equal(u.searchParams.get('invite'), null, '旧邀请参数不能再出现');
 });
 
 test('同源放行、外来源拦下：跨机靠这条', async () => {
@@ -292,16 +362,14 @@ test('同源放行、外来源拦下：跨机靠这条', async () => {
     ws.on('open', () => resolve(ws));
     ws.on('error', (e) => reject(e));
   });
-  // 页面就是这台服务器发的：浏览器报的 Origin 就等于 Host，必须放行。
   const same = await open(`http://127.0.0.1:${server.port}`);
   same.close();
   await assert.rejects(open('http://evil.example'), '别的网站不能连进来');
 });
 
-test('挂在 https 反代后面：邀请链接自己变成 https://域名/p/…', async () => {
+test('挂在 https 反代后面：玩家链接自己变成 https://域名/p/…', async () => {
   const server = await startServer({ port: 0, host: '127.0.0.1', allowNoOrigin: true });
   servers.push(server);
-  // 反代（Caddy/nginx）会在握手上带 X-Forwarded-Proto: https，Host 是域名。
   const ws = new WsSocket(`ws://127.0.0.1:${server.port}`, {
     headers: { 'x-forwarded-proto': 'https' },
   });
@@ -317,14 +385,11 @@ test('挂在 https 反代后面：邀请链接自己变成 https://域名/p/…'
     }
     throw new Error(`等不到 ${type}`);
   };
-  ws.send(JSON.stringify(envelope('room.create', 'h1')));
+  ws.send(JSON.stringify(envelope('room.create', 'h1', { payload: { seats: [] } })));
   const created = await waitFor('room.created');
-  ws.send(JSON.stringify(envelope('room.invite', 'h2', { roomId: created.payload.roomId, token: created.payload.hostToken })));
-  const invited = await waitFor('room.invited');
-  const u = new URL(invited.payload.joinUrl);
+  const u = new URL(created.payload.joinUrl);
   assert.equal(u.protocol, 'https:', '反代说是 https，链接就得是 https');
   assert.equal(u.host, `127.0.0.1:${server.port}`);
   assert.equal(u.pathname, '/p/');
   ws.close();
 });
-

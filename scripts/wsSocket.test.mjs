@@ -38,7 +38,7 @@ after(() => rm(temp, { recursive: true, force: true }));
 
 let seq = 0;
 const nextRequest = (ws) => ws.sent[ws.sent.length - 1];
-const envelope = (type, requestId, extra = {}) => ({ v: 1, type, requestId, ...extra });
+const envelope = (type, requestId, extra = {}) => ({ v: 2, type, requestId, ...extra });
 
 test('wsSocket：open 后 resolve，request 按 requestId 配对，error 拒绝', async () => {
   const p = connectRelay('ws://test', 1000);
@@ -46,13 +46,13 @@ test('wsSocket：open 后 resolve，request 按 requestId 配对，error 拒绝'
   ws.open();
   const socket = await p;
   assert.equal(socket.open, true);
-  const req = socket.request('room.create');
+  const req = socket.request('room.lookup');
   const sent = nextRequest(ws);
-  assert.equal(sent.type, 'room.create');
-  assert.equal(sent.v, 1);
-  ws.message(envelope('room.created', sent.requestId, { payload: { roomId: 'r', hostToken: 'h' } }));
-  assert.equal((await req).type, 'room.created');
-  const bad = socket.request('room.invite');
+  assert.equal(sent.type, 'room.lookup');
+  assert.equal(sent.v, 2);
+  ws.message(envelope('room.lobby', sent.requestId, { payload: { roomId: 'r', code: 'ABC234', seats: [] } }));
+  assert.equal((await req).type, 'room.lobby');
+  const bad = socket.request('room.join');
   ws.message(envelope('error', nextRequest(ws).requestId, { payload: { code: 'nope' } }));
   await assert.rejects(bad, (e) => e.code === 'nope');
   socket.close();
