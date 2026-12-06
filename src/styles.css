@@ -469,11 +469,15 @@ label.check.off { opacity: 0.45; }
 
 .player-dock { position: absolute; right: 14px; top: 14px; display: flex; gap: 8px; z-index: 9; }
 .player-dock-btn {
-  position: relative; width: 40px; height: 40px; border-radius: 10px; border: 1px solid #3a3a44;
-  background: rgba(15, 15, 20, 0.88); color: var(--text); font-size: 17px; cursor: pointer; line-height: 1;
+  position: relative; width: 40px; height: 48px; border-radius: 10px; border: 1px solid #3a3a44;
+  background: rgba(15, 15, 20, 0.88); color: var(--text); font-size: 17px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  padding: 2px 0; line-height: 1;
 }
 .player-dock-btn.on { border-color: var(--accent); color: var(--accent); }
 .player-dock-icon { pointer-events: none; }
+.player-dock-label { font-size: 9px; line-height: 1; color: var(--muted); pointer-events: none; white-space: nowrap; }
+.player-dock-btn.on .player-dock-label { color: var(--accent); }
 .player-dock-badge {
   position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px;
   background: var(--accent); color: #14151a; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center;
@@ -741,12 +745,13 @@ label.check.off { opacity: 0.45; }
 .pc-ledger > .sub-title { display: flex; align-items: center; gap: 6px; }
 
 /* 玩家端的账本入口和抽屉：不抢地图，只在底栏放一个紧凑 chip。 */
-.player-status-ledger {
+.player-status-ledger, .player-status-squad {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
   border: 1px solid #3a3a44; background: rgba(15, 15, 20, 0.55); color: var(--muted);
-  font-size: 12px; cursor: pointer;
+  font-size: 12px; cursor: pointer; white-space: nowrap;
 }
-.player-status-ledger.on { border-color: var(--accent); color: var(--accent); }
+.player-status-ledger.on, .player-status-squad.on { border-color: var(--accent); color: var(--accent); }
+.player-status-squad { color: var(--text); }
 .player-status-credit-label { color: var(--muted); font-size: 11px; }
 .player-status-credit { color: var(--accent); font-variant-numeric: tabular-nums; }
 .player-status-credit.debt { color: var(--danger); }
@@ -798,7 +803,8 @@ label.check.off { opacity: 0.45; }
   .player-status-trauma { display: none; }
   .player-nums { font-size: 11px; padding: 2px 5px; }
   .player-dock { gap: 6px; right: 10px; top: 10px; }
-  .player-dock-btn { width: 36px; height: 36px; font-size: 15px; }
+  .player-dock-btn { width: 36px; height: 44px; font-size: 14px; }
+  .player-dock-label { font-size: 8px; }
 }
 
 @media (max-width: 380px) {
@@ -881,10 +887,33 @@ label.check.off { opacity: 0.45; }
 .squad-row-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .squad-row-vitals { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .squad-detail { flex: 1; min-width: 0; overflow-y: auto; padding-left: 12px; }
-.squad-modal { width: min(940px, 96vw); max-height: 88vh; overflow: hidden; }
-.squad-modal .squad-panel { height: min(72vh, 640px); }
-.player-drawer.squad { height: 74%; max-height: 74%; }
-.player-drawer.squad .player-drawer-body { flex: 1; min-height: 0; overflow: hidden; display: flex; padding-bottom: 8px; }
+.host-squad-panel { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 150px); min-height: 360px; }
+.host-squad-panel .squad-panel { flex: 1; min-height: 0; height: auto; }
+/* 主持端：小队面板浮在地图框体左侧。 */
+.map-squad-float {
+  position: absolute; left: 12px; top: 12px; bottom: 12px; width: min(860px, calc(100% - 24px));
+  z-index: 20; display: flex; flex-direction: column; overflow: hidden;
+  background: #1b1c22; color: var(--text); border: 1px solid #555166; border-radius: 12px;
+  box-shadow: 0 12px 50px #0008;
+}
+.map-squad-float .host-squad-panel { height: 100%; min-height: 0; gap: 0; }
+.map-squad-head {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-bottom: 1px solid #2a2a33; font-size: 13px; color: var(--accent);
+}
+.map-squad-head .muted { font-size: 11px; }
+.map-squad-head .small { margin-left: auto; }
+.map-squad-float .squad-panel { flex: 1; min-height: 0; height: auto; padding: 0 10px 10px; }
+/* 小队是浮在地图框体左侧的面板，不是从底部铺满的抽屉。 */
+.player-drawer.squad {
+  left: 12px; right: auto; top: 64px; bottom: 56px; width: min(820px, calc(100vw - 24px));
+  height: auto; max-height: none; border: 1px solid #3a3a44; border-radius: 12px;
+  overflow: hidden; box-shadow: 0 12px 50px #0008;
+}
+.player-drawer.squad .player-drawer-body {
+  flex: 1; min-height: 0; overflow: hidden; display: flex;
+  padding: 0 10px 10px;
+}
 .player-drawer.squad .squad-panel { width: 100%; height: 100%; }
 .player-drawer.dice { max-height: 74%; }
 .player-drawer.dice .player-drawer-body { flex: 1; min-height: 0; overflow-y: auto; }
@@ -930,6 +959,8 @@ label.check.off { opacity: 0.45; }
   .squad-row { min-width: 190px; }
   .squad-row-vitals { display: none; }
   .squad-detail { padding-left: 0; padding-top: 8px; }
-  .squad-modal .squad-panel { height: 72vh; }
+  .player-drawer.squad { left: 8px; right: 8px; width: auto; top: 56px; bottom: 56px; }
+  .map-squad-float { left: 6px; right: 6px; top: 6px; bottom: 6px; width: auto; }
+  .map-squad-head .muted { display: none; }
   .player-dock { flex-wrap: wrap; max-width: calc(100vw - 20px); justify-content: flex-end; }
 }

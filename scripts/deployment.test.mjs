@@ -346,3 +346,18 @@ test('主站导入：生产 API 地址固定，角色卡列表有搜索框', asy
   assert.match(src, /aria-label="搜索角色卡"/);
   assert.match(src, /cards\.filter\(\(card\) =>/);
 });
+
+test('小队面板入口：主持台和玩家端都浮在地图左侧，悬停更新详情', async () => {
+  const app = await readFile(join(root, 'src/App.tsx'), 'utf8');
+  const player = await readFile(join(root, 'src/components/PlayerView.tsx'), 'utf8');
+  const squad = await readFile(join(root, 'src/components/SquadPanel.tsx'), 'utf8');
+  const css = await readFile(join(root, 'src/styles.css'), 'utf8');
+  assert.match(app, />小队面板<\/button>/);
+  assert.match(app, /setUI\(\{ squadOpen: !ui\.squadOpen \}\)/);
+  assert.match(app, /map-squad-float[\s\S]{0,120}HostSquadPanel/);
+  assert.match(player, /player-dock-label[^\n]*小队/);
+  assert.match(player, /player-status-squad/);
+  assert.match(squad, /onMouseEnter=\{\(\) => preview\(c\.id\)\}/);
+  assert.match(css, /\.player-drawer\.squad \{[\s\S]{0,200}left: 12px/);
+  assert.match(css, /\.map-squad-float \{[\s\S]{0,100}left: 12px/);
+});

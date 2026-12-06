@@ -1,11 +1,10 @@
 // 小队面板：列表 + 悬停/聚焦预览 + 完整资料 + 技能嵌套详情。
-// 玩家端用抽屉，GM 端用弹窗；两边吃同一份 PublicSquadCard。
+// 玩家端和 GM 端都浮在地图左侧；两边吃同一份 PublicSquadCard。
 import { useEffect, useRef, useState } from 'react';
 import type { PublicSquadCard } from '../core/types';
 import { CharacterSheet } from './CharacterSheet';
-import { useModalEscape } from './useModalEscape';
 
-const HOVER_DELAY_MS = 180;
+const HOVER_DELAY_MS = 80;
 
 function hpLabel(card: PublicSquadCard): string {
   return `${card.hp}/${card.hpMax}`;
@@ -26,8 +25,13 @@ export function SquadPanel({ cards, ownId, onClose }: {
 
   useEffect(() => () => { if (hoverTimer.current !== undefined) window.clearTimeout(hoverTimer.current); }, []);
 
-  const preview = (id: string) => {
+  const cancelPreview = () => {
     if (hoverTimer.current !== undefined) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = undefined;
+  };
+
+  const preview = (id: string) => {
+    cancelPreview();
     hoverTimer.current = window.setTimeout(() => setSelected(id), HOVER_DELAY_MS);
   };
 
@@ -44,6 +48,7 @@ export function SquadPanel({ cards, ownId, onClose }: {
             key={c.id}
             className={`squad-row ${c.id === selected ? 'on' : ''} ${c.id === ownId ? 'mine' : ''}`}
             onMouseEnter={() => preview(c.id)}
+            onMouseLeave={cancelPreview}
             onFocus={() => preview(c.id)}
             onClick={() => setSelected(c.id)}
             aria-pressed={c.id === selected}
@@ -59,21 +64,6 @@ export function SquadPanel({ cards, ownId, onClose }: {
       </div>
       <div className="squad-detail">
         {card ? <CharacterSheet key={card.id} card={card} /> : <div className="muted">队伍里还没有角色。</div>}
-      </div>
-    </div>
-  );
-}
-
-export function CharacterPreviewModal({ cards, ownId, onClose }: {
-  cards: PublicSquadCard[];
-  ownId?: string | null;
-  onClose: () => void;
-}) {
-  useModalEscape(true, onClose);
-  return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="modal squad-modal" onClick={(e) => e.stopPropagation()}>
-        <SquadPanel cards={cards} ownId={ownId} onClose={onClose} />
       </div>
     </div>
   );

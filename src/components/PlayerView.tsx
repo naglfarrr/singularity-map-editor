@@ -401,6 +401,12 @@ export function PlayerView() {
               {activeTraumas > 0 && <span className="player-status-trauma">创伤 {activeTraumas}</span>}
             </button>
           )}
+          <button
+            className={`player-status-squad ${drawer === 'squad' ? 'on' : ''}`}
+            onClick={() => setDrawer(drawer === 'squad' ? null : 'squad')}
+            title="查看小队与角色详情"
+            aria-expanded={drawer === 'squad'}
+          >小队</button>
           <span className="spacer" />
           <button className="player-nums" onClick={() => setNums(!nums)}>{nums ? '隐藏编号' : '显示编号'}</button>
         </div>;
@@ -433,28 +439,28 @@ export function PlayerView() {
         </div>
       )}
 
-      {/* 右上角两个小图标：点了才从底部升起抽屉。 */}
+      {/* 右上角：图标下带文字，避免新玩家找不到小队/掷骰入口。 */}
       {map && <div className="player-dock">
-        <button className={`player-dock-btn ${drawer === 'clues' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'clues' ? null : 'clues')} title="线索">
-          <span className="player-dock-icon">✦</span>{clues.length > 0 && <span className="player-dock-badge">{clues.length}</span>}
+        <button className={`player-dock-btn ${drawer === 'clues' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'clues' ? null : 'clues')} title="线索" aria-label="线索">
+          <span className="player-dock-icon">✦</span><span className="player-dock-label">线索</span>{clues.length > 0 && <span className="player-dock-badge">{clues.length}</span>}
         </button>
-        <button className={`player-dock-btn ${drawer === 'skills' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'skills' ? null : 'skills')} title="技能">
-          <span className="player-dock-icon">◇</span>{skills.length > 0 && <span className="player-dock-badge">{skills.length}</span>}
+        <button className={`player-dock-btn ${drawer === 'skills' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'skills' ? null : 'skills')} title="技能" aria-label="技能">
+          <span className="player-dock-icon">◇</span><span className="player-dock-label">技能</span>{skills.length > 0 && <span className="player-dock-badge">{skills.length}</span>}
         </button>
-        <button className={`player-dock-btn ${drawer === 'squad' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'squad' ? null : 'squad')} title="小队与角色详情">
-          <span className="player-dock-icon">◉</span>{squad.length > 0 && <span className="player-dock-badge">{squad.length}</span>}
+        <button className={`player-dock-btn ${drawer === 'squad' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'squad' ? null : 'squad')} title="小队与角色详情" aria-label="小队与角色详情">
+          <span className="player-dock-icon">◉</span><span className="player-dock-label">小队</span>{squad.length > 0 && <span className="player-dock-badge">{squad.length}</span>}
         </button>
-        <button className={`player-dock-btn ${drawer === 'dice' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'dice' ? null : 'dice')} title="掷骰与检定">
-          <span className="player-dock-icon">⚄</span>{diceRecords.length > 0 && <span className="player-dock-badge">{diceRecords.length}</span>}
+        <button className={`player-dock-btn ${drawer === 'dice' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'dice' ? null : 'dice')} title="掷骰与检定" aria-label="掷骰与检定">
+          <span className="player-dock-icon">⚄</span><span className="player-dock-label">掷骰</span>{diceRecords.length > 0 && <span className="player-dock-badge">{diceRecords.length}</span>}
         </button>
-        <button className={`player-dock-btn ${drawer === 'ledger' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'ledger' ? null : 'ledger')} title="我的角色 / 小队账本">
-          <span className="player-dock-icon">◎</span>{activeTraumaCount > 0 && <span className="player-dock-badge">{activeTraumaCount}</span>}
+        <button className={`player-dock-btn ${drawer === 'ledger' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'ledger' ? null : 'ledger')} title="我的角色 / 小队账本" aria-label="我的角色 / 小队账本">
+          <span className="player-dock-icon">◎</span><span className="player-dock-label">账本</span>{activeTraumaCount > 0 && <span className="player-dock-badge">{activeTraumaCount}</span>}
         </button>
-        <button className={`player-dock-btn ${drawer === 'talk' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'talk' ? null : 'talk')} title="说话">
-          <span className="player-dock-icon">💬</span>
+        <button className={`player-dock-btn ${drawer === 'talk' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'talk' ? null : 'talk')} title="说话" aria-label="说话">
+          <span className="player-dock-icon">💬</span><span className="player-dock-label">说话</span>
         </button>
-        <button className={`player-dock-btn ${drawer === 'notes' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'notes' ? null : 'notes')} title="笔记">
-          <span className="player-dock-icon">✎</span>
+        <button className={`player-dock-btn ${drawer === 'notes' ? 'on' : ''}`} onClick={() => setDrawer(drawer === 'notes' ? null : 'notes')} title="笔记" aria-label="笔记">
+          <span className="player-dock-icon">✎</span><span className="player-dock-label">笔记</span>
         </button>
       </div>}
       {/* 抽屉：从底部升起，一次只开一个。不点就一直不占地方。 */}
