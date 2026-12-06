@@ -14,10 +14,10 @@ export function Txt({ value, onChange, placeholder, list }: { value: string; onC
   return <input value={value} placeholder={placeholder} list={list} onChange={(e) => onChange(e.target.value)} />;
 }
 
-export function Num({ value, onChange, step = 1, min, max }: { value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }) {
+export function Num({ value, onChange, step = 1, min, max, ariaLabel }: { value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; ariaLabel?: string }) {
   return (
     <input
-      type="number" value={value} step={step} min={min} max={max}
+      type="number" value={value} step={step} min={min} max={max} aria-label={ariaLabel}
       onChange={(e) => { const n = parseFloat(e.target.value); if (Number.isFinite(n)) onChange(n); }}
     />
   );
