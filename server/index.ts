@@ -37,6 +37,8 @@ export interface ServerOptions {
   maxMessageBytes?: number;
   maxRooms?: number;
   maxConnections?: number;
+  /** 主持端一个连接要扇出给所有玩家/观众；玩家连接仍用 60 条/秒。 */
+  hostRateMax?: number;
   allowNoOrigin?: boolean;
   /** 先于静态页面处理某些请求（发布包的 AI 网关用）；返回 true 表示已经接管。 */
   beforeRequest?: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => boolean;
@@ -76,7 +78,10 @@ interface RoomConns {
 }
 
 const RATE_WINDOW_MS = 1000;
+/** 普通玩家/观众：每秒 60 条。 */
 const RATE_MAX = 60;
+/** 主持端是扇出方：10 个玩家/观众时，patch + world + 回执很容易超过 60。 */
+const HOST_RATE_MAX = 400;
 const DEFAULT_ORIGINS = [
   'http://localhost:5178', 'http://localhost:5179',
   'http://127.0.0.1:5178', 'http://127.0.0.1:5179',
@@ -120,6 +125,7 @@ export function createServer(options: ServerOptions = {}): StartedServer {
   const maxMessageBytes = positiveNumber(options.maxMessageBytes ?? process.env.MAX_MESSAGE_BYTES, 8 * 1024 * 1024);
   const maxRooms = positiveNumber(options.maxRooms ?? process.env.MAX_ROOMS, 1000);
   const maxConnections = positiveNumber(options.maxConnections ?? process.env.MAX_CONNECTIONS, 2000);
+  const hostRateMax = positiveNumber(options.hostRateMax ?? process.env.HOST_RATE_MAX, HOST_RATE_MAX);
   const hostGraceMs = nonNegativeNumber(options.hostGraceMs ?? process.env.HOST_GRACE_MS, 3 * 60 * 1000);
   const seatOfflineTtlMs = nonNegativeNumber(options.seatOfflineTtlMs ?? process.env.SEAT_OFFLINE_TTL_MS, 10 * 60 * 1000);
   const roomTtlMs = nonNegativeNumber(options.roomTtlMs ?? process.env.ROOM_TTL_MS, 12 * 60 * 60 * 1000);
@@ -187,6 +193,9 @@ export function createServer(options: ServerOptions = {}): StartedServer {
   const wss = new WebSocketServer({
     server: http,
     maxPayload: maxMessageBytes,
+    // world 投影里有大量重复的空串/0；10 个玩家时完整 world 每秒要发好几份。
+    // 只压大消息，patch 这种小包仍然原样发，避免为几十字节付压缩开销。
+    perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 } },
     verifyClient: (info, done) => {
       const origin = info.origin;
       if (!origin) return done(allowNoOrigin);
@@ -284,7 +293,10 @@ export function createServer(options: ServerOptions = {}): StartedServer {
 
     const now = Date.now();
     if (now - conn.windowStart > RATE_WINDOW_MS) { conn.windowStart = now; conn.windowCount = 0; }
-    if (++conn.windowCount > RATE_MAX) {
+    // 主持端不是普通客户端：它每发一条世界/补丁都要按在线人数扇出，
+    // 用玩家的 60 条/秒会把移动同步直接掐掉。玩家连接仍按 RATE_MAX 限。
+    const rateMax = conn.role === 'host' ? hostRateMax : RATE_MAX;
+    if (++conn.windowCount > rateMax) {
       sendError(conn, requestId, 'rate-limit', '发得太快');
       return;
     }
