@@ -3,6 +3,13 @@
 
 app.game.singularity7.fun {
     encode gzip zstd
+
+    # WebMCP Origin Trial（只给主持端，玩家端 play.game... 不需要）
+    # - Chrome 和 Edge 的 token 不通用，两个都填，逗号分隔；浏览器会挑第一个有效的。
+    # - 续期时只改下面这一行，然后 caddy validate 通过后 systemctl reload caddy。
+    # - 没拿到 token 之前保持注释；取消注释并换成真实 token 后再 reload。
+    # header Origin-Trial "CHROME_TOKEN_HERE, EDGE_TOKEN_HERE"
+
     reverse_proxy 127.0.0.1:18081
 }
 
